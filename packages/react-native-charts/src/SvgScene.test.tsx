@@ -72,6 +72,53 @@ describe('React Native SVG scene renderer', () => {
     expect(markup).not.toContain('var(--')
   })
 
+  it('passes numeric column-major matrix transforms for affine-lifted scene groups', () => {
+    const affineScene = scene()
+    affineScene.nodes = [
+      {
+        kind: 'group',
+        key: 'viewport-content:series',
+        scaleX: 2.5,
+        scaleY: 1,
+        translateX: -120,
+        translateY: 0,
+        children: [
+          {
+            kind: 'rule',
+            key: 'rule',
+            x1: 0,
+            y1: 0,
+            x2: 1,
+            y2: 1,
+            style: { stroke: 'red' },
+          },
+          {
+            kind: 'polyline',
+            key: 'line',
+            points: [
+              [48, 20],
+              [100, 40],
+            ],
+            style: { stroke: '#2563eb', fill: 'none' },
+          },
+        ],
+      },
+    ]
+
+    const markup = renderToStaticMarkup(
+      <NativeChartScene
+        scene={affineScene}
+        color="#111827"
+        idPrefix="native-affine"
+        resolvePaint={resolveNativePaint}
+      />,
+    )
+
+    expect(markup).toContain('transform="2.5,0,0,1,-120,0"')
+    expect(markup).not.toContain('matrix(')
+    expect(markup).toMatch(/<line[^>]*vector-effect="non-scaling-stroke"/i)
+  })
+
   it('renders radial gradients with inherited focal defaults', () => {
     const radialScene = scene()
     radialScene.gradients = [

@@ -1,3 +1,4 @@
+import { affineStrategy } from './affine-key-internal'
 import type {
   ChartContinuousValue,
   ChartContinuousDomain,
@@ -6,6 +7,7 @@ import type {
   ChartScaleInput,
   ConfiguredScaleLike,
   ResolvedScale,
+  ResolvedScaleViewport,
 } from './types'
 import { isLogarithmicScale, resolveScaleInput } from './scale-input'
 
@@ -20,6 +22,15 @@ export function resolveConfiguredScale<TValue extends ChartValue>(
     niceCount: context.tickCount,
   })
   const contentDomain = copyDomain(scale.domain())
+  const lift = context.options?.viewport?.lift
+  const strategy = lift === 'translate' ? undefined : lift?.[affineStrategy]
+  if (
+    lift !== undefined &&
+    lift !== 'translate' &&
+    typeof strategy !== 'function'
+  )
+    throw new TypeError('Expected "translate" or affineLift()')
+  const base = strategy && scale.copy()
   const viewport = resolveViewport(scale, context, contentDomain)
   const categorical = scale.bandwidth !== undefined
   const naturalRange =
@@ -55,6 +66,17 @@ export function resolveConfiguredScale<TValue extends ChartValue>(
     ? (position: number) => scale.invert!(position - bandwidth / 2)
     : undefined
 
+  const viewportObject: ResolvedScaleViewport | undefined = viewport
+    ? {
+        contentDomain,
+        domain: viewport.domain,
+        translate: viewport.translate,
+        map: (value: unknown) => map(value) + viewport.translate,
+      }
+    : undefined
+  if (viewportObject && base && strategy)
+    viewportObject[affineStrategy] = strategy(viewportObject, base, range)
+
   return {
     id: context.id,
     type: categorical ? 'band' : 'configured',
@@ -70,16 +92,7 @@ export function resolveConfiguredScale<TValue extends ChartValue>(
         formatValue(value),
     })),
     bandwidth,
-    ...(viewport
-      ? {
-          viewport: {
-            contentDomain,
-            domain: viewport.domain,
-            translate: viewport.translate,
-            map: (value: unknown) => map(value) + viewport.translate,
-          },
-        }
-      : {}),
+    ...(viewportObject ? { viewport: viewportObject } : {}),
   }
 }
 
@@ -118,8 +131,8 @@ function resolveViewport<TValue extends ChartValue>(
   if (domain.length !== 2 || !sameContinuousType(domain[0], domain[1])) {
     invalidViewportDomain(context.id)
   }
-  const first = continuousNumber(domain[0]!)
-  const last = continuousNumber(domain[1]! as ChartContinuousValue)
+  const first = Number(domain[0])
+  const last = Number(domain[1])
   if (!Number.isFinite(first) || !Number.isFinite(last) || first === last) {
     invalidViewportDomain(context.id)
   }
@@ -138,13 +151,11 @@ function resolveViewport<TValue extends ChartValue>(
       context.id,
     )
   }
-  configureScaleDomain(scale, domain as readonly TValue[], context.id)
-
-  const resolved = copyDomain(scale.domain())
-  if (resolved.length !== 2 || !sameContinuousType(resolved[0], resolved[1])) {
-    invalidConfigurableDomain(context.id)
-  }
-
+  const resolved = configureScaleDomain(
+    scale,
+    domain as readonly TValue[],
+    context.id,
+  )
   return {
     domain: resolved as unknown as ChartContinuousDomain,
     translate,
@@ -155,7 +166,7 @@ function configureScaleDomain<TValue extends ChartValue>(
   scale: ConfiguredScaleLike<TValue>,
   domain: readonly TValue[],
   id: string,
-): void {
+) {
   const setDomain = scale.domain as unknown as (
     values: Iterable<TValue>,
   ) => unknown
@@ -164,7 +175,9 @@ function configureScaleDomain<TValue extends ChartValue>(
   } catch {
     invalidConfigurableDomain(id)
   }
-  if (!sameDomain(scale.domain(), domain)) invalidConfigurableDomain(id)
+  const resolved = copyDomain(scale.domain())
+  if (!sameDomain(resolved, domain)) invalidConfigurableDomain(id)
+  return resolved
 }
 
 function sameDomain(
@@ -182,16 +195,10 @@ function mapsDomainToRange<TValue extends ChartValue>(
   domain: ChartContinuousDomain,
   range: readonly [number, number],
 ) {
-  const first = scale(domain[0] as TValue)
-  const last = scale(domain[1] as TValue)
-  return (
-    first !== undefined &&
-    last !== undefined &&
-    Number.isFinite(first) &&
-    Number.isFinite(last) &&
-    Math.abs(first - range[0]) <= 1e-6 &&
-    Math.abs(last - range[1]) <= 1e-6
-  )
+  return range.every((position, index) => {
+    const mapped = scale(domain[index] as TValue)
+    return mapped !== undefined && Math.abs(mapped - position) <= 1e-6
+  })
 }
 
 function copyDomain<TValue extends ChartValue>(domain: readonly TValue[]) {
@@ -213,30 +220,21 @@ function validateViewportLogDomains(
   viewportDomain: readonly ChartValue[],
 ): void {
   if (!isLogarithmicScale(scale)) return
-  const contentSign = logarithmicDomainSign(contentDomain)
-  const viewportSign = logarithmicDomainSign(viewportDomain)
+  const sign = Math.sign(Number(viewportDomain[0]))
+  const valid = (value: ChartValue) =>
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value !== 0 &&
+    Math.sign(value) === sign
   if (
-    contentSign === undefined ||
-    viewportSign === undefined ||
-    contentSign !== viewportSign
+    !contentDomain.length ||
+    !contentDomain.every(valid) ||
+    !viewportDomain.every(valid)
   ) {
     throw new TypeError(
       `Chart viewport "${id}" logarithmic content and viewport domains must be finite, nonzero, and stay on the same side of zero`,
     )
   }
-}
-
-function logarithmicDomainSign(domain: readonly ChartValue[]) {
-  let sign: number | undefined
-  for (const value of domain) {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) {
-      return undefined
-    }
-    const current = Math.sign(value)
-    if (sign !== undefined && current !== sign) return undefined
-    sign = current
-  }
-  return sign
 }
 
 function sameContinuousType(
@@ -247,10 +245,6 @@ function sameContinuousType(
     (typeof first === 'number' && typeof last === 'number') ||
     (first instanceof Date && last instanceof Date)
   )
-}
-
-function continuousNumber(value: ChartContinuousValue): number {
-  return value instanceof Date ? value.getTime() : value
 }
 
 function sameChartValue(left: ChartValue | undefined, right: ChartValue) {
@@ -265,6 +259,6 @@ function invalidViewportDomain(id: string): never {
   )
 }
 
-function formatValue(value: ChartValue): string {
+export function formatValue(value: ChartValue): string {
   return value instanceof Date ? value.toLocaleDateString() : String(value)
 }

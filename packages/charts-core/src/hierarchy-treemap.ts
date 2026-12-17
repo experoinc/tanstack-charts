@@ -251,6 +251,7 @@ export function treemap<TDatum>(
           const colorValues = channelValues(nodes, options.color, () => null)
           const labels = materializeLabels(
             cells,
+            nodes,
             options.label,
             options.labelFontSize ?? 11,
             options.labelFontWeight,
@@ -275,9 +276,8 @@ export function treemap<TDatum>(
               cells.forEach((cell, nodeIndex) => {
                 const node = cell.node
                 const colorValue = colorValues[nodeIndex]
-                const fallback = resolveColor(
-                  isChartKey(colorValue) ? colorValue : null,
-                )
+                const group = isChartKey(colorValue) ? colorValue : null
+                const fallback = resolveColor(group)
                 const fill = visualValue(
                   options.fill,
                   node,
@@ -286,7 +286,6 @@ export function treemap<TDatum>(
                   fallback,
                 )
                 const key = `${id}:node:${valueKey(node.id)}`
-                const group = isChartKey(colorValue) ? colorValue : null
                 const point: ChartPoint<TreemapNode<TDatum>, string, number> = {
                   key,
                   markId: id,
@@ -482,6 +481,7 @@ function assertLayoutCoordinates<TDatum>(
 
 function materializeLabels<TDatum>(
   cells: readonly TreemapLayoutCell<TDatum>[],
+  nodes: readonly TreemapNode<TDatum>[],
   channel:
     | Channel<TreemapNode<TDatum>, string | number | null | undefined>
     | undefined,
@@ -492,10 +492,9 @@ function materializeLabels<TDatum>(
   measureText: Parameters<typeof measureSceneLabelBounds>[1],
   id: string,
 ): ReadonlyMap<string, SceneLabel> {
-  if (channel === undefined) return new Map()
-  const nodes = cells.map((cell) => cell.node)
-  const values = channelValues(nodes, channel, () => null)
   const labels = new Map<string, SceneLabel>()
+  if (channel === undefined) return labels
+  const values = channelValues(nodes, channel, () => null)
   cells.forEach((cell, index) => {
     const node = cell.node
     const value = values[index]

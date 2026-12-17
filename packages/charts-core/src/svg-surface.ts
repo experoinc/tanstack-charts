@@ -1,4 +1,6 @@
 import { reconcileChartSvg, reconcileChartSvgFragment } from './reconcile'
+import type { PaintedViewport } from './svg-retention-internal'
+import { renderSceneNodes } from './svg-renderer'
 import { renderChartSvg } from './svg'
 import {
   focusedNodeKeys,
@@ -21,7 +23,7 @@ import {
 } from './svg-focus-guide-layer'
 import { resolveMarkStateScene } from './mark-state'
 import { resolveMarkStateTransition } from './mark-state-transition'
-import { viewportTranslationChanged } from './scene-point-map'
+import { viewportTranslationChanged, viewportKernel } from './scene-point-map'
 import { svgClientToScene } from './svg-coordinates'
 import type {
   ChartRenderer,
@@ -50,6 +52,7 @@ export function createSvgChartRenderer<
     prerender: (scene, options) =>
       renderWithFocus(scene, options, null, renderSvg),
     mount(container) {
+      let painted: PaintedViewport<Node> | undefined
       let cancelAnimation = () => {}
       let cancelFocusAnimation = () => {}
       let scene: ChartScene<TDatum, TXValue, TYValue> | undefined
@@ -104,13 +107,33 @@ export function createSvgChartRenderer<
           const focusGuideLayers = retainsFocusGuideLayers
             ? detachSvgFocusGuideLayers(svgElement())
             : {}
-          cancelAnimation = reconcileChartSvg(
-            container,
-            eagerFocus
-              ? renderSvg(nextScene, options)
-              : renderWithFocus(nextScene, options, currentFocus, renderSvg),
-            viewportMoved ? undefined : options.animation,
-          )
+          const animation = viewportMoved ? undefined : options.animation
+          const plan =
+            !animation && renderSvg === renderChartSvg
+              ? viewportKernel(nextScene)?.plan<Node>(
+                  nextScene,
+                  options.idPrefix ?? '',
+                  container.firstElementChild,
+                  renderSceneNodes,
+                  painted,
+                )
+              : undefined
+          painted = undefined
+          const draw = (retain?: ReadonlySet<SceneGroup>) =>
+            reconcileChartSvg(
+              container,
+              renderWithFocus(
+                nextScene,
+                options,
+                currentFocus,
+                renderSvg,
+                eagerFocus,
+                retain,
+              ),
+              animation,
+            )
+          cancelAnimation = plan ? plan.paint(draw) : draw()
+          painted = plan?.commit(svgElement())
           if (retainsFocusGuideLayers) {
             restoreSvgFocusGuideLayers(
               svgElement(),
@@ -155,6 +178,7 @@ export function createSvgChartRenderer<
             cancelFocusAnimation = () => {}
             const focusGuideLayers = detachSvgFocusGuideLayers(svgElement())
             cancelAnimation()
+            painted = undefined
             cancelAnimation = reconcileChartSvg(
               container,
               eagerFocus
@@ -282,15 +306,19 @@ function renderWithFocus<
   options: Parameters<ChartSvgRenderer<TDatum, TXValue, TYValue>>[1],
   focus: ChartFocusState | null,
   renderSvg: ChartSvgRenderer<TDatum, TXValue, TYValue>,
+  eager = false,
+  retain?: ReadonlySet<SceneGroup>,
 ): string {
   return withSvgRenderChildren(
     options,
     (layer) =>
-      isDefaultFocusLayer(layer)
-        ? focus
-          ? selectedFocusChildren(layer, focus)
-          : []
-        : undefined,
+      retain?.has(layer)
+        ? []
+        : !eager && isDefaultFocusLayer(layer)
+          ? focus
+            ? selectedFocusChildren(layer, focus)
+            : []
+          : undefined,
     () => renderSvg(scene, options),
   )
 }

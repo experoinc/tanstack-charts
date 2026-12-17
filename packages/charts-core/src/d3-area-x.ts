@@ -1,7 +1,12 @@
+import { affineCurvePrecision } from './d3-precision-internal'
 import { area as createAreaPath, type CurveFactory } from 'd3-shape'
 import type { AreaXCurve } from './area-x'
+import type { D3CurveOptions } from './d3-shape'
 
-export function d3AreaXCurve(curve: CurveFactory): AreaXCurve {
+export function d3AreaXCurve(
+  curve: CurveFactory,
+  options?: D3CurveOptions,
+): AreaXCurve {
   const areaPath = createAreaPath<
     readonly [y: number, x1: number, x2: number]
   >()
@@ -9,7 +14,6 @@ export function d3AreaXCurve(curve: CurveFactory): AreaXCurve {
     .x1((point) => point[2])
     .y((point) => point[0])
     .curve(curve)
-
   return {
     areaX: (right, left) =>
       areaPath(
@@ -18,5 +22,6 @@ export function d3AreaXCurve(curve: CurveFactory): AreaXCurve {
             [point[1], left[index]?.[0] ?? point[0], point[0]] as const,
         ),
       ) ?? '',
+    ...affineCurvePrecision(options?.affine, areaPath),
   }
 }

@@ -1,4 +1,9 @@
-import { number, escapeText, escapeAttribute } from './markup-internal'
+import {
+  number,
+  scaleNumber,
+  escapeText,
+  escapeAttribute,
+} from './markup-internal'
 import type {
   ChartScene,
   RenderChartSvgOptions,
@@ -64,10 +69,12 @@ export function renderSceneNodes(
   idPrefix = '',
   hooks?: ChartSvgRenderHooks,
   children?: SvgRenderChildren,
+  scaled = false,
 ): string {
   let markup = ''
-  for (const node of nodes)
-    markup += renderNode(node, hooks, idPrefix, children)
+  for (const node of nodes) {
+    markup += renderNode(node, hooks, idPrefix, children, scaled)
+  }
   return markup
 }
 
@@ -90,34 +97,33 @@ function renderNode(
   hooks: ChartSvgRenderHooks | undefined,
   idPrefix: string,
   children?: SvgRenderChildren,
+  scaled = false,
 ): string {
   const common = renderCommon(node, hooks, idPrefix)
 
   switch (node.kind) {
     case 'group': {
-      const transform =
-        node.translateX === undefined && node.translateY === undefined
+      const hasScale = node.scaleX !== undefined || node.scaleY !== undefined
+      const transform = hasScale
+        ? ` transform="matrix(${scaleNumber(node.scaleX ?? 1)} 0 0 ${scaleNumber(node.scaleY ?? 1)} ${scaleNumber(node.translateX ?? 0)} ${scaleNumber(node.translateY ?? 0)})"`
+        : node.translateX === undefined && node.translateY === undefined
           ? ''
           : ` transform="translate(${number(node.translateX ?? 0)} ${number(node.translateY ?? 0)})"`
       const extension = hooks?.renderGroup?.(node, idPrefix)
       const focus = node.focus
         ? ` data-ts-focus-layer="${node.focus.placement}"${node.focus.retarget ? ' data-ts-focus-retarget="true"' : ''} visibility="hidden"`
         : ''
-      return `<g${common}${transform}${focus}${extension?.attributes ?? ''}>${extension?.content ?? ''}${renderSceneNodes(children?.(node) ?? node.children, idPrefix, hooks, children)}</g>`
+      return `<g${common}${transform}${focus}${extension?.attributes ?? ''}>${extension?.content ?? ''}${renderSceneNodes(children?.(node) ?? node.children, idPrefix, hooks, children, scaled || hasScale)}</g>`
     }
     case 'rule':
-      return `<line${common} x1="${number(node.x1)}" y1="${number(node.y1)}" x2="${number(node.x2)}" y2="${number(node.y2)}"/>`
-    case 'polyline': {
-      const path = node.path ?? pointsPath(node.points, false)
-      return `<path${common} d="${escapeAttribute(path)}" vector-effect="non-scaling-stroke"/>`
-    }
+      return `<line${common} x1="${number(node.x1)}" y1="${number(node.y1)}" x2="${number(node.x2)}" y2="${number(node.y2)}"${scaled ? ' vector-effect="non-scaling-stroke"' : ''}/>`
+    case 'polyline':
     case 'area': {
-      const path =
-        node.polygons !== undefined
-          ? polygonsPath(node.polygons)
-          : (node.path ?? pointsPath(node.points, true))
-      const fillRule = node.polygons === undefined ? '' : ' fill-rule="evenodd"'
-      return `<path${common} d="${escapeAttribute(path)}"${fillRule} vector-effect="non-scaling-stroke"/>`
+      const polygons = node.kind === 'area' ? node.polygons : undefined
+      const path = polygons
+        ? polygonsPath(polygons, scaled)
+        : (node.path ?? pointsPath(node.points, node.kind === 'area', scaled))
+      return `<path${common} d="${escapeAttribute(path)}"${polygons ? ' fill-rule="evenodd"' : ''} vector-effect="non-scaling-stroke"/>`
     }
     case 'dot':
       return `<circle${common} cx="${number(node.x)}" cy="${number(node.y)}" r="${number(node.radius)}"/>`
@@ -130,38 +136,31 @@ function renderNode(
         node.rotate === undefined
           ? ''
           : ` transform="rotate(${number(node.rotate)} ${number(node.x)} ${number(node.y)})"`
-      const anchor = node.anchor ? ` text-anchor="${node.anchor}"` : ''
-      const baseline = node.baseline
-        ? ` dominant-baseline="${node.baseline}"`
-        : ''
-      const fontSize =
-        node.fontSize === undefined
-          ? ''
-          : ` font-size="${number(node.fontSize)}"`
-      const fontWeight =
-        node.fontWeight === undefined
-          ? ''
-          : ` font-weight="${number(node.fontWeight)}"`
-      return `<text${common} x="${number(node.x)}" y="${number(node.y)}"${anchor}${baseline}${transform}${fontSize}${fontWeight} font-family="inherit">${escapeText(node.text)}</text>`
+      return `<text${common} x="${number(node.x)}" y="${number(node.y)}"${renderAttribute('text-anchor', node.anchor)}${renderAttribute('dominant-baseline', node.baseline)}${transform}${renderAttribute('font-size', node.fontSize)}${renderAttribute('font-weight', node.fontWeight)} font-family="inherit">${escapeText(node.text)}</text>`
     }
   }
 }
 
-function polygonsPath(polygons: readonly ScenePolygon[]) {
+function polygonsPath(
+  polygons: readonly ScenePolygon[],
+  highPrecision: boolean,
+) {
   return polygons
     .flatMap((polygon) => polygon)
     .filter((ring) => ring.length > 0)
-    .map((ring) => pointsPath(ring, true))
+    .map((ring) => pointsPath(ring, true, highPrecision))
     .join('')
 }
 
 function pointsPath(
   points: readonly (readonly [number, number])[],
   close: boolean,
+  highPrecision = false,
 ) {
+  const format = highPrecision ? scaleNumber : number
   return `${points
     .map(
-      ([x, y], index) => `${index === 0 ? 'M' : 'L'}${number(x)},${number(y)}`,
+      ([x, y], index) => `${index === 0 ? 'M' : 'L'}${format(x)},${format(y)}`,
     )
     .join('')}${close ? 'Z' : ''}`
 }

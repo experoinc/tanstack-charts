@@ -1,4 +1,5 @@
 import { isChartValue, isFiniteNumber } from './mark'
+import { valueKey } from './scales'
 import type {
   ChartNumericScale,
   ChartScaleFactory,
@@ -78,15 +79,12 @@ function inferScaleDomain(
     typeof scale.ticks !== 'function'
   ) {
     const domain: ChartValue[] = []
-    const seen = new Set<string | number>()
-    const dates = new Set<string | number>()
+    const seen = new Set<string>()
     for (const value of values) {
       if (!isChartValue(value)) continue
-      const date = value instanceof Date
-      const key = date ? value.getTime() : value
-      const identities = date ? dates : seen
-      if (identities.has(key)) continue
-      identities.add(key)
+      const key = valueKey(value)
+      if (seen.has(key)) continue
+      seen.add(key)
       domain.push(value)
     }
     return domain.length ? domain : undefined
@@ -96,48 +94,25 @@ function inferScaleDomain(
   if (!observed.length) return undefined
 
   const temporal = scale.domain().some((value) => value instanceof Date)
-  if (temporal) {
-    const dates = observed.filter(
-      (value): value is Date => value instanceof Date,
-    )
-    if (dates.length !== observed.length) {
-      throw new TypeError(
-        'A temporal scale factory requires Date channel values',
-      )
-    }
-    let minimum = Infinity
-    let maximum = -Infinity
-    for (const value of dates) {
-      const number = value.getTime()
-      minimum = Math.min(minimum, number)
-      maximum = Math.max(maximum, number)
-    }
-    if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) {
-      throw new TypeError(
-        'A temporal scale factory requires Date channel values',
-      )
-    }
-    if (minimum === maximum) {
-      const halfDay = 43_200_000
-      minimum -= halfDay
-      maximum += halfDay
-    }
-    return [new Date(minimum), new Date(maximum)]
-  }
-
   let minimum = Infinity
   let maximum = -Infinity
   for (const value of observed) {
-    if (!isFiniteNumber(value)) {
+    if (temporal) {
+      if (!(value instanceof Date))
+        throw new TypeError(
+          'A temporal scale factory requires Date channel values',
+        )
+    } else if (!isFiniteNumber(value))
       throw new TypeError(
         'A quantitative scale factory requires numeric values',
       )
-    }
-    minimum = Math.min(minimum, value)
-    maximum = Math.max(maximum, value)
+    const number = Number(value)
+    minimum = Math.min(minimum, number)
+    maximum = Math.max(maximum, number)
   }
-  if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) {
-    throw new TypeError('A quantitative scale factory requires numeric values')
+  if (temporal) {
+    const offset = minimum === maximum ? 43_200_000 : 0
+    return [new Date(minimum - offset), new Date(maximum + offset)]
   }
 
   const logarithmic = isLogarithmicScale(scale)
@@ -150,6 +125,14 @@ function inferScaleDomain(
     minimum = Math.min(0, minimum)
     maximum = Math.max(0, maximum)
   }
+  return numericDomain(scale, minimum, maximum)
+}
+
+export function numericDomain(
+  scale: object,
+  minimum: number,
+  maximum: number,
+): [number, number] {
   validateInferredLogDomain(scale, minimum, maximum)
   if (minimum === maximum) {
     if (minimum === 0) return [0, 1]

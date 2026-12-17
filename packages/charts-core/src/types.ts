@@ -1,3 +1,4 @@
+import type { affineStrategy } from './affine-key-internal'
 export type ChartValue = number | string | Date
 export type ChartKey = string | number
 
@@ -7,6 +8,8 @@ export interface ChartCurve {
     top: readonly (readonly [number, number])[],
     bottom: readonly (readonly [number, number])[],
   ) => string
+  /** Certifies equivariance under diagonal 2D affine transforms. */
+  readonly affineEquivariant?: true
 }
 
 export interface ChartScaleResolveContext {
@@ -436,6 +439,13 @@ export interface ChartAxisPresentationOptions<TValue extends ChartValue = any> {
 interface ChartAxisViewportBase {
   /** Transient output-space displacement applied to chart content, in scene pixels. */
   translate?: number
+  /**
+   * Viewport transform lift mode. Defaults to `'translate'`.
+   * Pass `affineLift()` from `@tanstack/charts/coordinates` (or `@tanstack/charts`)
+   * to keep eligible SVG path geometry stable across pan and zoom. Each scene
+   * still projects and validates coordinates. A group matrix reduces DOM updates.
+   */
+  lift?: 'translate' | import('./coordinates').ChartViewportAffineLift
 }
 
 export type ChartAxisViewportOptions<
@@ -1131,6 +1141,8 @@ export interface MarkInitializeContext {
 }
 
 export interface ResolvedScaleViewport {
+  /** @internal */
+  [affineStrategy]?: import('./affine-lift-internal').ViewportAffineKernel
   /** Complete domain resolved before applying the semantic viewport. */
   contentDomain: readonly ChartValue[]
   /** Committed semantic window mapped into the plot range. */
@@ -1254,6 +1266,8 @@ interface InitializedMarkBase<
   motion?: ChartMotionDefinition<any>
   /** Overrides channel-inferred ownership of each continuous viewport axis. */
   viewport?: Readonly<Partial<Record<'x' | 'y', 'content' | 'fixed'>>>
+  /** Certifies that emitted geometry is equivariant under diagonal 2D SVG `matrix(...)`. */
+  affineLift?: 'affine-xy'
   /** This mark contributes only dynamic focus-guide presentation. */
   focusGuideOnly?: boolean
   /** The mark uses a discrete color channel as inferred series identity. */
@@ -1496,10 +1510,14 @@ interface InteractiveSceneNodeBase extends SceneNodeBase {
 }
 
 export interface SceneGroup extends SceneNodeBase {
+  /** @internal */
+  viewportContent?: true
   kind: 'group'
   children: readonly SceneNode[]
   translateX?: number
   translateY?: number
+  scaleX?: number
+  scaleY?: number
   clip?: ChartBounds
   /** Point slot owned by this subtree inside an enclosing focus candidate tree. */
   focusCandidateIndex?: number

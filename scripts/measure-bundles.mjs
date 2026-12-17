@@ -360,6 +360,11 @@ const nativeExternals = [
 ]
 const entries = [
   budgeted(
+    'Affine viewport lift',
+    'benchmarks/entries/charts-affine-lift.ts',
+    1_685 / 1024,
+  ),
+  budgeted(
     'Granular data transform suite',
     'benchmarks/entries/charts-transform-suite.ts',
     8.7,

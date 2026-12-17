@@ -286,6 +286,55 @@ The host reconciles nodes by key and starts interrupted animation from the
 currently painted geometry. Stable identity helps both correctness and
 performance; it does not reduce the cost of an unnecessarily large scene.
 
+## Viewport affine lifting
+
+With affine lifting, a pan or zoom can change the SVG group transform while
+keeping the path's `d` attribute stable. This reduces DOM mutations when data,
+content domains and plot bounds stay fixed. Each scene build still validates
+coordinates and projects points. The default mounted SVG renderer can skip
+serializing and parsing unchanged path children after checking their geometry,
+paint and live DOM. Static SVG output always serializes the complete scene.
+
+```ts
+import { affineLift } from '@tanstack/charts/coordinates'
+import { lineY } from '@tanstack/charts/line'
+import { scaleLinear } from '@tanstack/charts/scales/linear'
+import { defineChart } from '@tanstack/charts/scene'
+
+const definition = defineChart({
+  marks: [lineY(rows, { id: 'series', x: 'x', y: 'y' })],
+  scales: {
+    x: {
+      scale: scaleLinear().domain([0, 49_999]),
+      viewport: { domain: visibleDomain, lift: affineLift() },
+    },
+    y: { scale: scaleLinear().domain([0, 100]) },
+  },
+})
+```
+
+Straight `lineY`, `lineX`, `areaY`, and `areaX` paths (and curves certified
+with `d3Curve(factory, { affine: true })` or
+`d3AreaXCurve(factory, { affine: true })`) emit a diagonal SVG `matrix(...)`
+with `vector-effect="non-scaling-stroke"`. Canvas needs `Path2D.addPath` to
+preserve stroke width on scaled curves. Without it the renderer throws for
+those strokes. Straight paths and fill-only curves still work.
+
+The curve flag promises that constructing the curve before independent
+positive x/y scaling and translation gives the same result as constructing it
+afterwards. Leave it off for curves whose control points depend on pixel
+distances. A custom mark can declare `affineLift: 'affine-xy'` only when its
+entire output satisfies that same rule. Declare all positional inputs as
+channels and avoid fixed pixel offsets, markers and screen-dependent sampling.
+Enable the lift on every participating viewport. The group maps each axis
+as `position * scale + translation`.
+
+Dots, bars, point markers, dashed strokes, conditional states and uncertified
+curves use ordinary projection. A mark also falls back when the transform
+disagrees with an active coordinate or exceeds the float32 precision budget.
+The solver is opt-in. Scene construction, hit testing and renderers still
+include support for transformed groups.
+
 ## Performance acceptance
 
 For each supported feature, keep a reproducible gate for:

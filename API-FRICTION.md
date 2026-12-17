@@ -355,6 +355,7 @@ Each entry records:
 | F-316 | Keyboard focus cannot follow a dependency                      | API                   | monitoring |
 | F-317 | Time-ranged bars cannot inset only their lane edges            | API                   | monitoring |
 | F-318 | HTML tooltip visibility had no delay lifecycle                 | API                   | resolved   |
+| F-319 | SVG animation rounded lifted vertices before zoom              | API                   | resolved   |
 
 ## Findings
 
@@ -9471,3 +9472,16 @@ Each entry records:
   and destruction. All 146 bundle policies pass with the approved Stats gzip
   ceilings of 59.140 and 60.236 decimal kB. Numeric comparison records and the
   other budgets are unchanged.
+
+### F-319 - SVG animation rounded lifted vertices before zoom
+
+- Status: resolved
+- Severity: high
+- Owner: API
+- Observed in: continuous viewport animation at 400× zoom
+- Friction: the default SVG reconciler rounded a starting path vertex from
+  1.2345 to 1.235. The matrix magnified the difference to 0.2 scene pixels
+  before the animation had advanced.
+- Decision: keep round-trip precision for path and matrix interpolation.
+- Verification: the same progress-zero test for the default SVG surface and
+  `motion()` keeps the transformed error below 0.0625 pixels.

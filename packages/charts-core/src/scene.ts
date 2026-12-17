@@ -1,5 +1,7 @@
+import { collectRenderedPoints } from './mark'
+import { affineStrategy } from './affine-key-internal'
 import { createColorScale, valueKey } from './scales'
-import { resolveConfiguredScale } from './configured-scale'
+import { resolveConfiguredScale, formatValue } from './configured-scale'
 import {
   includeGuideStrokeMargins,
   measureSceneLabelBounds,
@@ -345,7 +347,7 @@ function createChartSceneWithScaleResolver<
     scaleGuides,
     gridScales,
   } = resolvedLayout
-  const markEntries: ViewportMarkEntry[] = []
+  const markNodes: SceneNode[] = []
   const defaultFocusEntries: DefaultFocusEntry<TDatum, TXValue, TYValue>[] = []
   const points: ChartPoint<TDatum, TXValue, TYValue>[] = []
   const focusGuides: SceneFocusGuide[] = []
@@ -354,20 +356,26 @@ function createChartSceneWithScaleResolver<
   )
 
   marks.forEach((mark, markIndex) => {
-    const translateX = markViewportTranslation(
-      mark,
-      'x',
-      positionScales,
-      scales,
-    )
-    const translateY = markViewportTranslation(
-      mark,
-      'y',
-      positionScales,
-      scales,
-    )
-    const viewportX = translateX !== undefined
-    const viewportY = translateY !== undefined
+    const xViewportScale = markViewportScale(mark, 'x', positionScales, scales)
+    const yViewportScale = markViewportScale(mark, 'y', positionScales, scales)
+    const xViewport = xViewportScale?.viewport,
+      yViewport = yViewportScale?.viewport
+    const translateX = xViewport?.translate,
+      translateY = yViewport?.translate
+    const affineLift =
+      xViewportScale === null || yViewportScale === null
+        ? undefined
+        : (xViewport?.[affineStrategy] ?? yViewport?.[affineStrategy])?.resolve(
+            mark,
+            xViewportScale,
+            yViewportScale,
+            scales,
+          )
+    const transform =
+      affineLift?.transform ??
+      (translateX !== undefined || translateY !== undefined
+        ? { translateX, translateY }
+        : undefined)
     const pointMap = new Map<ChartPoint, ChartPoint<TDatum, TXValue, TYValue>>()
     const presentPoint = (
       point: ChartPoint,
@@ -375,13 +383,15 @@ function createChartSceneWithScaleResolver<
       const existing = pointMap.get(point)
       if (existing) return existing
       const presented = (
-        viewportX || viewportY
-          ? {
-              ...point,
-              x: point.x + (translateX ?? 0),
-              y: point.y + (translateY ?? 0),
-            }
-          : point
+        affineLift
+          ? affineLift.present(point)
+          : transform
+            ? {
+                ...point,
+                x: point.x + (translateX ?? 0),
+                y: point.y + (translateY ?? 0),
+              }
+            : point
       ) as ChartPoint<TDatum, TXValue, TYValue>
       registerMappedFocusCoordinates(
         presented,
@@ -397,7 +407,7 @@ function createChartSceneWithScaleResolver<
       markIndex,
       surface: { x: 0, y: 0, width, height },
       chart,
-      scales,
+      scales: affineLift?.scales ?? scales,
       theme,
       color: colors.map,
       colors,
@@ -413,10 +423,9 @@ function createChartSceneWithScaleResolver<
       rendered.nodes,
       rendered.points,
     )
-    const renderedNodes =
-      viewportX || viewportY
-        ? mapScenePointReferences(rendered.nodes, presentPoint)
-        : rendered.nodes
+    const renderedNodes = transform
+      ? mapScenePointReferences(rendered.nodes, presentPoint)
+      : rendered.nodes
     const presentedPoints = renderedPoints.map(presentPoint)
     const entryNodes: SceneNode[] = []
     const placement =
@@ -464,18 +473,29 @@ function createChartSceneWithScaleResolver<
         defaultFocusEntries.push({
           markId: mark.id,
           points: markPoints,
-          clipped: viewportX || viewportY,
+          clipped: !!transform,
         })
       }
     }
-    markEntries.push({
-      key: mark.id,
-      nodes: entryNodes,
-      translateX,
-      translateY,
-    })
+    if (transform)
+      markNodes.push({
+        kind: 'group',
+        key: `viewport-clip:${mark.id}`,
+        className: 'ts-chart__viewport-clip',
+        clip: chart,
+        children: [
+          {
+            kind: 'group',
+            key: `viewport-content:${mark.id}`,
+            className: 'ts-chart__viewport-content',
+            viewportContent: true,
+            ...transform,
+            children: entryNodes,
+          },
+        ],
+      })
+    else for (const node of entryNodes) markNodes.push(node)
   })
-  const markNodes = arrangeViewportMarkNodes(markEntries, chart)
   const nodes: SceneNode[] = [
     {
       kind: 'group',
@@ -618,17 +638,10 @@ function registerMappedFocusCoordinates(
     const scale = scaleId === undefined ? undefined : scales[scaleId]
     if (!scale || scale.type === 'none') return
     const mapped = scale.map(value) + (translate ?? 0)
-    if (Number.isFinite(mapped) && mapped !== coordinate) {
+    if (Number.isFinite(mapped) && Math.abs(mapped - coordinate) > 1e-9) {
       setMappedFocusCoordinate(point, axis, mapped)
     }
   }
-}
-
-interface ViewportMarkEntry {
-  key: string
-  nodes: readonly SceneNode[]
-  translateX?: number
-  translateY?: number
 }
 
 interface DefaultFocusEntry<
@@ -641,27 +654,28 @@ interface DefaultFocusEntry<
   clipped: boolean
 }
 
-function markViewportTranslation(
+function markViewportScale(
   mark: Pick<ResolvedSceneMark, 'channels' | 'viewport'>,
   channel: ChartPositionChannel,
   positionScales: readonly ResolvedPositionScale[],
   scales: ChartScene['scales'],
-): number | undefined {
+): ChartScene['scales'][string] | null | undefined {
   const ownership = mark.viewport?.[channel]
   if (ownership === 'fixed') return undefined
-  for (const positionScale of positionScales) {
+  let owner: ResolvedPositionScale | undefined
+  for (const entry of positionScales) {
     if (
-      positionScale.channel === channel &&
-      positionScale.scale.viewport &&
-      Object.values(mark.channels).some(
-        (materialized) => materialized.scale === positionScale.id,
-      )
-    ) {
-      return positionScale.scale.viewport.translate
-    }
+      entry.channel !== channel ||
+      !Object.values(mark.channels).some((c) => c.scale === entry.id)
+    )
+      continue
+    // A composite with different scale owners cannot share an axis transform.
+    if (owner) return null
+    owner = entry
   }
-  return ownership === 'content'
-    ? scales[channel]?.viewport?.translate
+  if (owner?.scale.viewport) return owner.scale
+  return ownership === 'content' && scales[channel]?.viewport
+    ? scales[channel]
     : undefined
 }
 
@@ -669,51 +683,13 @@ function markUsesAnyViewport(
   mark: Pick<ResolvedSceneMark, 'channels' | 'viewport'>,
   positionScales: readonly ResolvedPositionScale[],
 ): boolean {
-  return (['x', 'y'] as const).some((channel) =>
-    positionScales.some(
-      (positionScale) =>
-        positionScale.channel === channel &&
-        positionScale.scale.viewport &&
-        mark.viewport?.[channel] !== 'fixed' &&
-        (mark.viewport?.[channel] === 'content' ||
-          Object.values(mark.channels).some(
-            (materialized) => materialized.scale === positionScale.id,
-          )),
-    ),
+  return positionScales.some(
+    ({ channel, scale, id }) =>
+      scale.viewport &&
+      mark.viewport?.[channel] !== 'fixed' &&
+      (mark.viewport?.[channel] === 'content' ||
+        Object.values(mark.channels).some((c) => c.scale === id)),
   )
-}
-
-function arrangeViewportMarkNodes(
-  entries: readonly ViewportMarkEntry[],
-  chart: ChartBounds,
-): SceneNode[] {
-  return entries.flatMap((entry): SceneNode[] => {
-    if (entry.translateX === undefined && entry.translateY === undefined) {
-      return [...entry.nodes]
-    }
-    return [
-      {
-        kind: 'group',
-        key: `viewport-clip:${entry.key}`,
-        className: 'ts-chart__viewport-clip',
-        clip: chart,
-        children: [
-          {
-            kind: 'group',
-            key: `viewport-content:${entry.key}`,
-            className: 'ts-chart__viewport-content',
-            ...(entry.translateX === undefined
-              ? {}
-              : { translateX: entry.translateX }),
-            ...(entry.translateY === undefined
-              ? {}
-              : { translateY: entry.translateY }),
-            children: entry.nodes,
-          },
-        ],
-      },
-    ]
-  })
 }
 
 export function findNearestPoint<
@@ -775,58 +751,6 @@ function pointUsesViewportClip(scene: ChartScene, point: ChartPoint) {
       scene.scales[channel.scale]?.viewport !== undefined
     )
   })
-}
-
-function collectRenderedPoints(
-  nodes: readonly SceneNode[],
-  emitted: readonly ChartPoint[] | undefined,
-): readonly ChartPoint[] {
-  const points = emitted ? [...emitted] : []
-  const seen = new Set(points)
-  const visit = (children: readonly SceneNode[]) => {
-    for (const node of children) {
-      if (node.kind === 'group') {
-        if (!node.focus) visit(node.children)
-        continue
-      }
-      if (node.kind === 'label' || !node.interaction) continue
-      const interaction = node.interaction
-      if (interaction.point) {
-        if (!seen.has(interaction.point)) {
-          seen.add(interaction.point)
-          points.push(interaction.point)
-        }
-      } else {
-        for (const point of interaction.points) {
-          if (seen.has(point)) continue
-          seen.add(point)
-          points.push(point)
-        }
-      }
-    }
-  }
-  visit(nodes)
-  return points
-}
-
-function collectScaleChannels(
-  marks: readonly {
-    channels: Readonly<Record<string, MaterializedChannel>>
-  }[],
-  scaleId: string,
-): CollectedScaleChannels {
-  const values: unknown[] = []
-  let includeZero = false
-  let materialized = false
-  for (const mark of marks) {
-    for (const channel of Object.values(mark.channels)) {
-      if (channel.scale !== scaleId) continue
-      materialized = true
-      for (const value of channel.values) values.push(value)
-      includeZero ||= channel.includeZero ?? false
-    }
-  }
-  return { values, includeZero, materialized }
 }
 
 function collectPositionScaleChannels(
@@ -969,6 +893,7 @@ interface ResolvedSceneMark {
   id: string
   channels: Readonly<Record<string, MaterializedChannel>>
   viewport?: Readonly<Partial<Record<'x' | 'y', 'content' | 'fixed'>>>
+  affineLift?: 'affine-xy'
   focusGuideOnly?: boolean
   seriesFromColor?: boolean
   focus?: ChartFocusFilter
@@ -1069,12 +994,13 @@ function resolveSceneLayout(
       theme,
       layout,
     })
-    const colorChannels = collectScaleChannels(marks, 'color')
-    const colors = createColorScale(
-      colorChannels.values,
-      definition.color,
-      theme,
-    )
+    const colorValues: unknown[] = []
+    for (const mark of marks)
+      for (const channel of Object.values(mark.channels)) {
+        if (channel.scale === 'color')
+          for (const value of channel.values) colorValues.push(value)
+      }
+    const colors = createColorScale(colorValues, definition.color, theme)
     if (
       colors.kind !== 'categorical' &&
       marks.some((mark) => mark.seriesFromColor)
@@ -1145,25 +1071,8 @@ function resolveSceneLayout(
 
   function measureMargin(resolved: ResolvedSceneLayout): ChartMargin {
     const automatic = resolved.guideMargin
-    if (resolved.legend) {
-      const legendHeight = resolved.legend.height(
-        resolved.colors.domain.length,
-        {
-          colors: resolved.colors,
-          chart: resolved.chart,
-          bounds: {
-            x: resolved.chart.x,
-            y: 0,
-            width: resolved.chart.width,
-            height: 0,
-          },
-          theme,
-          layout,
-          width,
-          height,
-          direction: layout.typography?.direction,
-        },
-      )
+    if (resolved.legend && resolved.legendBounds) {
+      const legendHeight = resolved.legendBounds.height
       if (resolved.legend.placement === 'bottom') {
         if (locks.bottom === undefined) automatic.bottom += legendHeight
       } else if (locks.top === undefined) {
@@ -1172,11 +1081,12 @@ function resolveSceneLayout(
     }
     if (!definition.clip) {
       resolved.marks.forEach((mark, markIndex) => {
-        const autoClipped = Boolean(
-          markUsesAnyViewport(mark, resolved.positionScales),
+        if (
+          !mark.layoutLabels ||
+          markUsesAnyViewport(mark, resolved.positionScales)
         )
-        if (autoClipped) return
-        const labels = mark.layoutLabels?.({
+          return
+        const labels = mark.layoutLabels({
           markIndex,
           surface: { x: 0, y: 0, width, height },
           chart: resolved.chart,
@@ -1222,12 +1132,8 @@ function resolveMarkLayouts(
     }
     const resolved = mark.resolveLayout({ ...context, markIndex })
     return {
-      id: mark.id,
+      ...mark,
       channels: resolved.channels ?? mark.channels,
-      viewport: mark.viewport,
-      focusGuideOnly: mark.focusGuideOnly,
-      seriesFromColor: mark.seriesFromColor,
-      focus: mark.focus,
       states: resolved.states ?? mark.states,
       postDomain: resolved.postDomain ?? mark.postDomain,
       layoutLabels: resolved.layoutLabels ?? mark.layoutLabels,
@@ -1403,18 +1309,7 @@ function createAxes(
   const children: SceneNode[] = []
   const inset = guides.length ? automaticGuideInset : 0
   const margin = uniformMargin(inset)
-  const offsets: Record<ChartAxisSide, number> = {
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  }
-  const guideCounts: Record<ChartAxisSide, number> = {
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  }
+  const offsets = uniformMargin(0)
   const chartRight = chart.x + chart.width
   const chartBottom = chart.y + chart.height
 
@@ -1422,55 +1317,144 @@ function createAxes(
     const presentation = axisPresentation(guide.options)
     const lineHalfWidth = guideLineHalfWidth(presentation?.line)
     const offset =
-      offsets[guide.side] + (guideCounts[guide.side] > 0 ? lineHalfWidth : 0)
+      offsets[guide.side] + (offsets[guide.side] > 0 ? lineHalfWidth : 0)
     margin[guide.side] = Math.max(
       margin[guide.side],
       offset + automaticGuideInset,
     )
-    const axisPosition =
-      guide.side === 'top'
-        ? chart.y - offset
-        : guide.side === 'right'
-          ? chartRight + offset
-          : guide.side === 'bottom'
-            ? chartBottom + offset
-            : chart.x - offset
-    let outward = axisPosition
+    const horizontal = guide.channel === 'x'
+    const positive = guide.side === 'bottom' || guide.side === 'right'
+    const direction = positive ? 1 : -1
+    const edge = horizontal
+      ? positive
+        ? chartBottom
+        : chart.y
+      : positive
+        ? chartRight
+        : chart.x
+    const position = edge + direction * offset
+    const farther = positive ? Math.max : Math.min
+    let tickOuter = position
+    let outward = position
     const includeOutward = (bounds: ChartBounds) => {
       includeBoundsMargin(margin, chart, bounds)
-      if (guide.side === 'top') outward = Math.min(outward, bounds.y)
-      else if (guide.side === 'right') {
-        outward = Math.max(outward, bounds.x + bounds.width)
-      } else if (guide.side === 'bottom') {
-        outward = Math.max(outward, bounds.y + bounds.height)
-      } else outward = Math.min(outward, bounds.x)
+      const end = horizontal
+        ? bounds.y + (positive ? bounds.height : 0)
+        : bounds.x + (positive ? bounds.width : 0)
+      tickOuter = farther(tickOuter, end)
+      outward = farther(outward, end)
     }
-    const includeCoordinate = (coordinate: number) => {
-      if (guide.side === 'top' || guide.side === 'left') {
-        outward = Math.min(outward, coordinate)
-      } else {
-        outward = Math.max(outward, coordinate)
+    if (presentation?.line !== false) {
+      children.push({
+        kind: 'rule',
+        key: `${guide.id}-axis`,
+        x1: horizontal ? chart.x : position,
+        x2: horizontal ? chartRight : position,
+        y1: horizontal ? position : chart.y,
+        y2: horizontal ? position : chartBottom,
+        style: axisStyle(presentation?.line),
+      })
+      outward = position + direction * lineHalfWidth
+    }
+    const tickOptions = presentation?.ticks
+    const ticks = tickOptions === false ? [] : guide.scale.ticks
+    const tickLine = tickOptions && tickOptions.line
+    const tickSize = finiteMargin(
+      tickOptions === false || tickLine === false
+        ? 0
+        : (tickOptions?.size ?? 4),
+    )
+    const tickPadding = finiteMargin(
+      tickOptions === false ? 0 : (tickOptions?.padding ?? 4),
+    )
+    const tickLabels = tickLabelPresentation(presentation)
+    const candidates =
+      tickLabels === false
+        ? []
+        : createTickLabelCandidates(
+            guide,
+            withKeptTicks(guide.scale, guide.options, tickLabels),
+            position,
+            tickSize,
+            tickPadding,
+            tickLabels,
+            width,
+            theme,
+            measureText,
+            rightToLeft,
+          )
+    const visibleLabels =
+      tickLabels === false
+        ? []
+        : thinTickLabels(
+            candidates,
+            tickLabels,
+            horizontal && guide.scale.type === 'band',
+          )
+    for (const tick of ticks) {
+      if (tickSize <= 0) break
+      const tickEnd = position + direction * tickSize
+      outward = farther(outward, tickEnd)
+      tickOuter = tickEnd
+      children.push({
+        kind: 'rule',
+        key: `${guide.id}-tick-rule:${valueKey(tick.value)}`,
+        x1: horizontal ? tick.position : position,
+        x2: horizontal ? tick.position : tickEnd,
+        y1: horizontal ? position : tick.position,
+        y2: horizontal ? tickEnd : tick.position,
+        style: axisStyle(tickLine),
+      })
+    }
+    for (const candidate of visibleLabels) {
+      includeOutward(candidate.bounds)
+      children.push(candidate.label)
+    }
+
+    const axisLabel = presentation?.label
+    const labelText =
+      typeof axisLabel === 'string' ? axisLabel : axisLabel?.text
+    if (labelText) {
+      const labelOptions = typeof axisLabel === 'object' ? axisLabel : undefined
+      const labelOffset = labelOptions?.offset ?? 'auto'
+      const explicitOffset = labelOffset !== 'auto'
+      const label: SceneLabel = {
+        kind: 'label',
+        key: `${guide.id}-label`,
+        x: horizontal ? chart.x + chart.width / 2 : 0,
+        y: horizontal ? 0 : chart.y + chart.height / 2,
+        text: labelText,
+        anchor: 'middle',
+        baseline: horizontal
+          ? positive && !explicitOffset
+            ? 'hanging'
+            : 'auto'
+          : 'middle',
+        ...(!horizontal ? { rotate: direction * 90 } : {}),
+        fontSize:
+          labelOptions?.fontSize ?? (horizontal && width < 360 ? 10 : 11),
+        fontWeight: labelOptions?.fontWeight ?? 600,
+        style: {
+          fill: labelOptions?.fill ?? theme.foreground,
+          ...(labelOptions?.opacity === undefined
+            ? { fillOpacity: 0.76 }
+            : { opacity: labelOptions.opacity }),
+        },
       }
+      let coordinate = explicitOffset
+        ? position + direction * finiteMargin(labelOffset)
+        : tickOuter + direction * 8
+      if (!horizontal && !explicitOffset) {
+        const local = measureSceneLabelBounds({ ...label, y: 0 }, measureText)
+        coordinate -= local.x + (positive ? 0 : local.width)
+      }
+      if (horizontal) label.y = coordinate
+      else label.x = coordinate
+      includeOutward(measureSceneLabelBounds(label, measureText))
+      children.push(label)
     }
-
-    if (guide.channel === 'x') {
-      renderXAxis(guide, axisPosition, includeOutward, includeCoordinate)
-    } else {
-      renderYAxis(guide, axisPosition, includeOutward, includeCoordinate)
-    }
-
-    const distance =
-      guide.side === 'top'
-        ? chart.y - outward
-        : guide.side === 'right'
-          ? outward - chartRight
-          : guide.side === 'bottom'
-            ? outward - chartBottom
-            : chart.x - outward
-    offsets[guide.side] = Math.max(offset, distance) + 8
-    guideCounts[guide.side] += 1
+    offsets[guide.side] = Math.max(offset, direction * (outward - edge)) + 8
   }
-
   const axes: SceneGroup = {
     kind: 'group',
     key: 'axes',
@@ -1480,233 +1464,6 @@ function createAxes(
   }
   includeGuideStrokeMargins(margin, axes, chart)
   return { axes, margin }
-
-  function renderXAxis(
-    guide: ResolvedPositionScale,
-    axisY: number,
-    includeOutward: (bounds: ChartBounds) => void,
-    includeCoordinate: (coordinate: number) => void,
-  ) {
-    const presentation = axisPresentation(guide.options)
-    const bottom = guide.side === 'bottom'
-    const direction = bottom ? 1 : -1
-    if (presentation?.line !== false) {
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-axis`,
-        x1: chart.x,
-        x2: chartRight,
-        y1: axisY,
-        y2: axisY,
-        style: axisStyle(presentation?.line),
-      })
-      includeCoordinate(
-        axisY + direction * guideLineHalfWidth(presentation?.line),
-      )
-    }
-    const ticks = presentation?.ticks === false ? [] : guide.scale.ticks
-    const tickLine = presentation?.ticks && presentation.ticks.line
-    const tickSize = finiteMargin(
-      presentation?.ticks === false || tickLine === false
-        ? 0
-        : (presentation?.ticks?.size ?? 4),
-    )
-    const tickPadding = finiteMargin(
-      presentation?.ticks === false ? 0 : (presentation?.ticks?.padding ?? 4),
-    )
-    const tickLabels = tickLabelPresentation(presentation)
-    const candidates =
-      tickLabels === false
-        ? []
-        : createTickLabelCandidates(
-            guide,
-            withKeptTicks(guide.scale, guide.options, tickLabels),
-            axisY,
-            tickSize,
-            tickPadding,
-            tickLabels,
-            width,
-            theme,
-            measureText,
-            rightToLeft,
-          )
-    const visibleLabels =
-      tickLabels === false
-        ? []
-        : thinTickLabels(candidates, tickLabels, guide.scale.type === 'band')
-    let tickOuter = axisY
-
-    for (const tick of ticks) {
-      if (tickSize <= 0) continue
-      const tickEnd = axisY + direction * tickSize
-      includeCoordinate(tickEnd)
-      tickOuter = bottom
-        ? Math.max(tickOuter, tickEnd)
-        : Math.min(tickOuter, tickEnd)
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-tick-rule:${valueKey(tick.value)}`,
-        x1: tick.position,
-        x2: tick.position,
-        y1: axisY,
-        y2: tickEnd,
-        style: axisStyle(tickLine),
-      })
-    }
-    for (const candidate of visibleLabels) {
-      includeOutward(candidate.bounds)
-      tickOuter = bottom
-        ? Math.max(tickOuter, candidate.bounds.y + candidate.bounds.height)
-        : Math.min(tickOuter, candidate.bounds.y)
-      children.push(candidate.label)
-    }
-
-    const axisLabel = presentation?.label
-    const labelText =
-      typeof axisLabel === 'string' ? axisLabel : axisLabel?.text
-    if (!labelText) return
-    const labelOptions = typeof axisLabel === 'object' ? axisLabel : undefined
-    const labelOffset = labelOptions?.offset ?? 'auto'
-    const explicitOffset = labelOffset !== 'auto'
-    const label: SceneLabel = {
-      kind: 'label',
-      key: `${guide.id}-label`,
-      x: chart.x + chart.width / 2,
-      y: explicitOffset
-        ? axisY + direction * Math.max(0, finiteMargin(labelOffset))
-        : tickOuter + direction * 8,
-      text: labelText,
-      anchor: 'middle',
-      baseline: bottom && !explicitOffset ? 'hanging' : 'auto',
-      fontSize: labelOptions?.fontSize ?? (width < 360 ? 10 : 11),
-      fontWeight: labelOptions?.fontWeight ?? 600,
-      style: {
-        fill: labelOptions?.fill ?? theme.foreground,
-        ...(labelOptions?.opacity === undefined
-          ? { fillOpacity: 0.76 }
-          : { opacity: labelOptions.opacity }),
-      },
-    }
-    includeOutward(measureSceneLabelBounds(label, measureText))
-    children.push(label)
-  }
-
-  function renderYAxis(
-    guide: ResolvedPositionScale,
-    axisX: number,
-    includeOutward: (bounds: ChartBounds) => void,
-    includeCoordinate: (coordinate: number) => void,
-  ) {
-    const presentation = axisPresentation(guide.options)
-    const right = guide.side === 'right'
-    const direction = right ? 1 : -1
-    if (presentation?.line !== false) {
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-axis`,
-        x1: axisX,
-        x2: axisX,
-        y1: chart.y,
-        y2: chartBottom,
-        style: axisStyle(presentation?.line),
-      })
-      includeCoordinate(
-        axisX + direction * guideLineHalfWidth(presentation?.line),
-      )
-    }
-    const ticks = presentation?.ticks === false ? [] : guide.scale.ticks
-    const tickLine = presentation?.ticks && presentation.ticks.line
-    const tickSize = finiteMargin(
-      presentation?.ticks === false || tickLine === false
-        ? 0
-        : (presentation?.ticks?.size ?? 4),
-    )
-    const tickPadding = finiteMargin(
-      presentation?.ticks === false ? 0 : (presentation?.ticks?.padding ?? 4),
-    )
-    const tickLabels = tickLabelPresentation(presentation)
-    const candidates =
-      tickLabels === false
-        ? []
-        : createTickLabelCandidates(
-            guide,
-            withKeptTicks(guide.scale, guide.options, tickLabels),
-            axisX,
-            tickSize,
-            tickPadding,
-            tickLabels,
-            width,
-            theme,
-            measureText,
-            rightToLeft,
-          )
-    const visibleLabels =
-      tickLabels === false ? [] : thinTickLabels(candidates, tickLabels, false)
-    let tickOuter = axisX
-
-    for (const tick of ticks) {
-      if (tickSize <= 0) continue
-      const tickEnd = axisX + direction * tickSize
-      includeCoordinate(tickEnd)
-      tickOuter = right
-        ? Math.max(tickOuter, tickEnd)
-        : Math.min(tickOuter, tickEnd)
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-tick-rule:${valueKey(tick.value)}`,
-        x1: axisX,
-        x2: tickEnd,
-        y1: tick.position,
-        y2: tick.position,
-        style: axisStyle(tickLine),
-      })
-    }
-    for (const candidate of visibleLabels) {
-      includeOutward(candidate.bounds)
-      tickOuter = right
-        ? Math.max(tickOuter, candidate.bounds.x + candidate.bounds.width)
-        : Math.min(tickOuter, candidate.bounds.x)
-      children.push(candidate.label)
-    }
-
-    const axisLabel = presentation?.label
-    const labelText =
-      typeof axisLabel === 'string' ? axisLabel : axisLabel?.text
-    if (!labelText) return
-    const labelOptions = typeof axisLabel === 'object' ? axisLabel : undefined
-    const label: SceneLabel = {
-      kind: 'label',
-      key: `${guide.id}-label`,
-      x: axisX,
-      y: chart.y + chart.height / 2,
-      text: labelText,
-      anchor: 'middle',
-      baseline: 'middle',
-      rotate: right ? 90 : -90,
-      fontSize: labelOptions?.fontSize ?? 11,
-      fontWeight: labelOptions?.fontWeight ?? 600,
-      style: {
-        fill: labelOptions?.fill ?? theme.foreground,
-        ...(labelOptions?.opacity === undefined
-          ? { fillOpacity: 0.76 }
-          : { opacity: labelOptions.opacity }),
-      },
-    }
-    const labelOffset = labelOptions?.offset ?? 'auto'
-    if (labelOffset !== 'auto') {
-      label.x = axisX + direction * Math.max(0, finiteMargin(labelOffset))
-    } else {
-      const localBounds = measureSceneLabelBounds(
-        { ...label, x: 0, y: 0 },
-        measureText,
-      )
-      label.x = right
-        ? tickOuter + 8 - localBounds.x
-        : tickOuter - 8 - (localBounds.x + localBounds.width)
-    }
-    includeOutward(measureSceneLabelBounds(label, measureText))
-    children.push(label)
-  }
 
   function axisStyle(line?: boolean | ChartGuideLineStyle): SceneStyle {
     return {
@@ -1721,17 +1478,18 @@ function guideLineStyle(
   value: boolean | ChartGuideLineStyle | undefined,
 ): SceneStyle | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const style: SceneStyle = {}
-  if (value.stroke !== undefined) style.stroke = value.stroke
-  if (value.strokeOpacity !== undefined) {
-    style.strokeOpacity = value.strokeOpacity
-  }
-  if (value.strokeWidth !== undefined) style.strokeWidth = value.strokeWidth
-  if (value.strokeDasharray !== undefined) {
-    style.strokeDasharray = value.strokeDasharray
-  }
-  if (value.lineCap !== undefined) style.lineCap = value.lineCap
-  return Object.keys(style).length ? style : undefined
+  const entries = (
+    [
+      'stroke',
+      'strokeOpacity',
+      'strokeWidth',
+      'strokeDasharray',
+      'lineCap',
+    ] as const
+  ).filter((key) => value[key] !== undefined)
+  return entries.length
+    ? Object.fromEntries(entries.map((key) => [key, value[key]]))
+    : undefined
 }
 
 function guideLineHalfWidth(
@@ -1753,10 +1511,7 @@ function resolveTickCount(
   maximum: number,
 ): number {
   const ticks = axis?.axis === false ? undefined : axis?.axis?.ticks
-  if (ticks === false) {
-    return Math.max(2, Math.min(maximum, Math.floor(length / defaultSpacing)))
-  }
-  const configured = ticks ?? {}
+  const configured = ticks || {}
   const policies = [
     configured.count !== undefined,
     configured.spacing !== undefined,
@@ -1822,7 +1577,7 @@ function withKeptTicks(
     ticks.push({
       value,
       position,
-      label: formatter?.(value) ?? formatAxisValue(value),
+      label: formatter?.(value) ?? formatValue(value),
       hard: true,
     })
   }
@@ -1842,8 +1597,7 @@ function createTickLabelCandidates(
   rightToLeft = false,
 ): TickLabelCandidate[] {
   const defaultFontSize = width < 360 ? 10 : 11
-  const positiveSide = guide.side === 'bottom' || guide.side === 'right'
-  const direction = positiveSide ? 1 : -1
+  const direction = guide.side === 'bottom' || guide.side === 'right' ? 1 : -1
   return ticks.map((tick, index) => {
     const context: ChartAxisTickLabelContext = {
       value: tick.value,
@@ -1865,16 +1619,14 @@ function createTickLabelCandidates(
     const dy = resolveTickLabelValue(options.dy, context) ?? 0
     // Automatic anchors preserve a physical placement outside the plot.
     // Authored anchors remain logical SVG start/end values.
-    const automaticAnchor: NonNullable<SceneLabel['anchor']> =
-      guide.channel === 'y'
-        ? positiveSide
-          ? physicalTextAnchor('left', rightToLeft ? 'rtl' : 'ltr')
-          : physicalTextAnchor('right', rightToLeft ? 'rtl' : 'ltr')
-        : (rotate ?? 0) < 0
-          ? physicalTextAnchor('right', rightToLeft ? 'rtl' : 'ltr')
-          : (rotate ?? 0) > 0
-            ? physicalTextAnchor('left', rightToLeft ? 'rtl' : 'ltr')
-            : 'middle'
+    const alignment = guide.channel === 'y' ? direction : (rotate ?? 0)
+    const automaticAnchor =
+      alignment === 0
+        ? 'middle'
+        : physicalTextAnchor(
+            alignment > 0 ? 'left' : 'right',
+            rightToLeft ? 'rtl' : 'ltr',
+          )
     const anchor =
       resolveTickLabelValue(options.anchor, context) ?? automaticAnchor
     const isX = guide.channel === 'x'
@@ -1926,7 +1678,7 @@ function thinTickLabels(
 ): TickLabelCandidate[] {
   if (options.thin === false || candidates.length < 2) return [...candidates]
   const thin = typeof options.thin === 'object' ? options.thin : {}
-  const minGap = Math.max(0, finiteMargin(thin.minGap ?? 4))
+  const minGap = finiteMargin(thin.minGap ?? 4)
   const selected: TickLabelCandidate[] = candidates.filter(
     (candidate) => candidate.hard,
   )
@@ -1986,10 +1738,6 @@ function boundsCollide(left: ChartBounds, right: ChartBounds, gap: number) {
     left.y + left.height + gap <= right.y ||
     right.y + right.height + gap <= left.y
   )
-}
-
-function formatAxisValue(value: ChartValue): string {
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
 }
 
 function finiteSize(value: number): number {

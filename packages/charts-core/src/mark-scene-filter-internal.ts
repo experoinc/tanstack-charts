@@ -1,3 +1,4 @@
+import { collectRenderedPoints } from './mark'
 import {
   createScenePointLookup,
   sceneNodeOwnedPoints,
@@ -286,37 +287,9 @@ export function collectMarkScenePoints<
 >(
   scene: MarkScene<TDatum, TXValue, TYValue>,
 ): readonly ChartPoint<TDatum, TXValue, TYValue>[] {
-  const points = scene.points ? [...scene.points] : []
-  const seen = new Set(points)
-  const add = (candidates: readonly ChartPoint[]) => {
-    for (const point of candidates) {
-      const typed = point as ChartPoint<TDatum, TXValue, TYValue>
-      if (seen.has(typed)) continue
-      seen.add(typed)
-      points.push(typed)
-    }
-  }
-  const visit = (nodes: readonly SceneNode[]) => {
-    for (const node of nodes) {
-      if (node.pointOwner) add([node.pointOwner])
-      if (node.pointOwners) add(node.pointOwners)
-      if (node.kind === 'group') {
-        if (node.focus) {
-          add(node.focus.points)
-          if (node.focus.activePoints) add(node.focus.activePoints)
-          if (node.focus.candidates) visit(node.focus.candidates)
-        }
-        if (node.states) add(node.states.points)
-        visit(node.children)
-        continue
-      }
-      if (node.kind === 'label' || !node.interaction) continue
-      const candidates = node.interaction.point
-        ? [node.interaction.point]
-        : node.interaction.points
-      add(candidates)
-    }
-  }
-  visit(scene.nodes)
-  return points
+  return collectRenderedPoints(
+    scene.nodes,
+    scene.points,
+    true,
+  ) as readonly ChartPoint<TDatum, TXValue, TYValue>[]
 }

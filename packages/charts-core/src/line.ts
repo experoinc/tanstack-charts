@@ -2,6 +2,7 @@ import {
   channelValues,
   createMark,
   inferredKeyValues,
+  affinePathEligibility,
   isChartKey,
   isChartValue,
   isFiniteNumber,
@@ -248,9 +249,16 @@ function createLineMark<TDatum>(
         datumKey: keys[datumIndex],
       }))
 
+      const states = markStates(data, options.states)
       return {
         id,
-        states: markStates(data, options.states),
+        ...affinePathEligibility({
+          curve: options.curve,
+          points: options.points,
+          strokeDasharray: options.strokeDasharray,
+          states,
+        }),
+        states,
         seriesFromColor: options.z === undefined && options.color !== undefined,
         channels: {
           x: {

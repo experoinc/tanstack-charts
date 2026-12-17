@@ -2,6 +2,7 @@ import {
   channelValues,
   createMark,
   inferredKeyValues,
+  affinePathEligibility,
   isChartKey,
   isChartValue,
   isFiniteNumber,
@@ -34,6 +35,8 @@ export interface AreaXCurve {
     right: readonly (readonly [number, number])[],
     left: readonly (readonly [number, number])[],
   ) => string
+  /** Marks the curve as equivariant under diagonal 2D affine transforms (`matrix(sx 0 0 sy tx ty)`). */
+  readonly affineEquivariant?: true
 }
 
 export interface AreaXOptions<TDatum>
@@ -156,9 +159,11 @@ export function areaX<TDatum>(
         else groups.set(key, [index])
       })
 
+      const states = markStates(data, options.states)
       return {
         id,
-        states: markStates(data, options.states),
+        ...affinePathEligibility({ curve: options.curve, states }),
+        states,
         seriesFromColor: options.z === undefined && options.color !== undefined,
         channels: {
           x: {

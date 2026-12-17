@@ -1,3 +1,14 @@
+import { boundsForNode } from './scene-bounds-internal'
+import {
+  composeGroupTransform,
+  identitySceneTransform,
+  transformBounds,
+} from './scene-transform-internal'
+import type {
+  BaseScenePx as base,
+  ScenePx as root,
+  SceneAffineTransform,
+} from './scene-transform-internal'
 import type {
   ChartBounds,
   ChartFocusAffinity,
@@ -9,7 +20,7 @@ import type {
   ScenePolygon,
 } from './types'
 import {
-  containsRectCornerRadii,
+  scaledCircleOutsideDistanceSquared,
   squaredDistanceToRectCornerRadii,
 } from './rect-radius-internal'
 
@@ -20,8 +31,7 @@ type InteractiveSceneNode = GeometricSceneNode & {
 
 interface SceneInteractionTarget {
   node: InteractiveSceneNode
-  offsetX: number
-  offsetY: number
+  transform: SceneAffineTransform
   bounds: ChartBounds
   clip?: ChartBounds
 }
@@ -96,10 +106,10 @@ export function nearestScenePoint<
     const axis = affinity === 'x' ? 'x' : affinity === 'y' ? 'y' : undefined
     const primaryDistance = axis
       ? squaredAxisDistance(target.bounds, axis === 'x' ? x : y, axis)
-      : distanceToTarget(target, x, y)
+      : distanceToTarget(target, x as root, y as root)
     if (primaryDistance > resultPrimaryDistance) continue
     const geometryDistance = axis
-      ? distanceToTarget(target, x, y)
+      ? distanceToTarget(target, x as root, y as root)
       : primaryDistance
     if (
       primaryDistance < resultPrimaryDistance ||
@@ -157,7 +167,10 @@ export function findContainingScenePoint<
   // Painted containment is authoritative and follows actual reverse paint order.
   for (let targetIndex = index.targets.length; targetIndex--;) {
     const target = index.targets[targetIndex]!
-    if (containsBounds(target.bounds, x, y) && containsTarget(target, x, y)) {
+    if (
+      containsBounds(target.bounds, x, y) &&
+      containsTarget(target, x as root, y as root)
+    ) {
       const interaction = target.node.interaction
       const point = bestInteractionPoint(interaction, x, y, allowed)
       const hasSemanticPoint = interaction.point
@@ -178,7 +191,13 @@ function interactionIndex(scene: ChartScene): SceneInteractionIndex {
   if (cached) return cached
   const targets: SceneInteractionTarget[] = []
   const attachedPoints = new Set<ChartPoint>()
-  collectTargets(scene.nodes, 0, 0, undefined, targets, attachedPoints)
+  collectTargets(
+    scene.nodes,
+    identitySceneTransform,
+    undefined,
+    targets,
+    attachedPoints,
+  )
   const index = { targets, attachedPoints }
   sceneInteractionCache.set(scene, index)
   return index
@@ -186,8 +205,7 @@ function interactionIndex(scene: ChartScene): SceneInteractionIndex {
 
 function collectTargets(
   nodes: readonly SceneNode[],
-  offsetX: number,
-  offsetY: number,
+  transform: SceneAffineTransform,
   clip: ChartBounds | null | undefined,
   targets: SceneInteractionTarget[],
   attachedPoints: Set<ChartPoint>,
@@ -195,16 +213,22 @@ function collectTargets(
   for (const node of nodes) {
     if (node.kind === 'group') {
       if (node.focus) continue
-      const nextOffsetX = offsetX + (node.translateX ?? 0)
-      const nextOffsetY = offsetY + (node.translateY ?? 0)
+      const nextTransform = composeGroupTransform(transform, node)
+      const { sx, sy } = nextTransform
       const groupClip = node.clip
-        ? translateBounds(node.clip, nextOffsetX, nextOffsetY)
+        ? transformBounds(node.clip, nextTransform)
         : undefined
-      const nextClip = clip === null ? null : intersectBounds(clip, groupClip)
+      const nextClip =
+        clip === null ||
+        !sx ||
+        !sy ||
+        !Number.isFinite(sx) ||
+        !Number.isFinite(sy)
+          ? null
+          : intersectBounds(clip, groupClip)
       collectTargets(
         node.children,
-        nextOffsetX,
-        nextOffsetY,
+        nextTransform,
         nextClip,
         targets,
         attachedPoints,
@@ -219,15 +243,18 @@ function collectTargets(
     if (clip === null) continue
     const localBounds = boundsForNode(node)
     if (!localBounds) continue
-    const paintedBounds = translateBounds(localBounds, offsetX, offsetY)
+    const transformed = transformBounds(localBounds, transform)
+    const paintedBounds =
+      node.kind === 'polyline' || node.kind === 'rule'
+        ? expandBounds(transformed, strokeRadius(node))
+        : transformed
     const visibleBounds = clip
       ? intersectBounds(paintedBounds, clip)
       : paintedBounds
     if (visibleBounds == null) continue
     targets.push({
       node: node as InteractiveSceneNode,
-      offsetX,
-      offsetY,
+      transform,
       bounds: visibleBounds,
       clip,
     })
@@ -276,110 +303,95 @@ function hasAllowedInteractionPoint(
     : interaction.points.some((point) => allowed.has(point))
 }
 
-function containsTarget(target: SceneInteractionTarget, x: number, y: number) {
-  const localX = x - target.offsetX
-  const localY = y - target.offsetY
-  const { node } = target
+// Map each query to the local coordinate system before checking containment.
+function containsTarget(
+  target: Readonly<SceneInteractionTarget>,
+  x: root,
+  y: root,
+) {
+  const { node, transform } = target
+  const { sx, sy, tx, ty } = transform
+  const localX = ((x - tx) / sx) as base
+  const localY = ((y - ty) / sy) as base
   switch (node.kind) {
     case 'rect':
-      return node.cornerRadii === undefined
-        ? containsRoundedRect(node, localX, localY)
-        : containsRectCornerRadii(
-            node.x,
-            node.y,
-            node.width,
-            node.height,
-            node.cornerRadii,
-            localX,
-            localY,
-          )
-    case 'dot': {
-      const dx = localX - node.x
-      const dy = localY - node.y
-      const radius = Math.max(0, node.radius)
-      return dx * dx + dy * dy <= radius * radius
-    }
+    case 'dot':
+    case 'polyline':
+    case 'rule':
+      return distanceToTarget(target, x, y) === 0
     case 'area':
       return node.polygons === undefined
         ? containsPolygon(node.points, localX, localY)
         : containsPolygons(node.polygons, localX, localY)
-    case 'polyline':
-      return (
-        squaredDistanceToPolyline(node.points, localX, localY, false) <=
-        strokeRadius(node) ** 2
-      )
-    case 'rule':
-      return (
-        squaredDistanceToSegment(
-          node.x1,
-          node.y1,
-          node.x2,
-          node.y2,
-          localX,
-          localY,
-        ) <=
-        strokeRadius(node) ** 2
-      )
   }
 }
 
 function distanceToTarget(
-  target: SceneInteractionTarget,
-  x: number,
-  y: number,
+  target: Readonly<SceneInteractionTarget>,
+  x: root,
+  y: root,
 ) {
-  const localX = x - target.offsetX
-  const localY = y - target.offsetY
-  const { node } = target
+  const { node, transform } = target
+  const { sx, sy, tx, ty } = transform
+  const localX = ((x - tx) / sx) as base
+  const localY = ((y - ty) / sy) as base
   let distance: number
   switch (node.kind) {
-    case 'rect':
+    case 'rect': {
+      const r = node.radius ?? 0
       distance =
-        node.cornerRadii !== undefined
+        node.cornerRadii || r
           ? squaredDistanceToRectCornerRadii(
               node.x,
               node.y,
               node.width,
               node.height,
-              node.cornerRadii,
+              node.cornerRadii ?? [r, r, r, r],
               localX,
               localY,
+              sx,
+              sy,
             )
-          : node.radius
-            ? squaredDistanceToRoundedRect(node, localX, localY)
-            : squaredDistanceToBounds(node, localX, localY)
-      break
-    case 'dot': {
-      const dx = localX - node.x
-      const dy = localY - node.y
-      const amount = Math.max(
-        0,
-        Math.sqrt(dx * dx + dy * dy) - Math.max(0, node.radius),
-      )
-      distance = amount * amount
+          : squaredDistanceToBounds(transformBounds(node, transform), x, y)
       break
     }
+    case 'dot':
+      distance = scaledCircleOutsideDistanceSquared(
+        localX - node.x,
+        localY - node.y,
+        Math.max(0, node.radius),
+        sx,
+        sy,
+      )
+      break
     case 'area':
       distance =
         node.polygons === undefined
-          ? squaredDistanceToPolyline(node.points, localX, localY, true)
-          : squaredDistanceToPolygons(node.polygons, localX, localY)
+          ? squaredDistanceToPolyline(node.points, localX, localY, true, sx, sy)
+          : squaredDistanceToPolygons(node.polygons, localX, localY, sx, sy)
       break
-    case 'polyline': {
-      const raw = squaredDistanceToPolyline(node.points, localX, localY, false)
-      const amount = Math.max(0, Math.sqrt(raw) - strokeRadius(node))
-      distance = amount * amount
-      break
-    }
+    case 'polyline':
     case 'rule': {
-      const raw = squaredDistanceToSegment(
-        node.x1,
-        node.y1,
-        node.x2,
-        node.y2,
-        localX,
-        localY,
-      )
+      const raw =
+        node.kind === 'polyline'
+          ? squaredDistanceToPolyline(
+              node.points,
+              localX,
+              localY,
+              false,
+              sx,
+              sy,
+            )
+          : squaredDistanceToSegment(
+              node.x1,
+              node.y1,
+              node.x2,
+              node.y2,
+              localX,
+              localY,
+              sx,
+              sy,
+            )
       const amount = Math.max(0, Math.sqrt(raw) - strokeRadius(node))
       distance = amount * amount
       break
@@ -388,85 +400,6 @@ function distanceToTarget(
   return target.clip
     ? Math.max(distance, squaredDistanceToBounds(target.clip, x, y))
     : distance
-}
-
-function boundsForNode(node: GeometricSceneNode): ChartBounds | null {
-  switch (node.kind) {
-    case 'rect':
-      return normalizeRect(node)
-    case 'dot': {
-      const radius = Math.max(0, node.radius)
-      return {
-        x: node.x - radius,
-        y: node.y - radius,
-        width: radius * 2,
-        height: radius * 2,
-      }
-    }
-    case 'area':
-      return node.polygons === undefined
-        ? boundsFromPoints(node.points)
-        : boundsFromPolygons(node.polygons)
-    case 'polyline': {
-      const bounds = boundsFromPoints(node.points)
-      return bounds ? expandBounds(bounds, strokeRadius(node)) : null
-    }
-    case 'rule':
-      return expandBounds(
-        {
-          x: Math.min(node.x1, node.x2),
-          y: Math.min(node.y1, node.y2),
-          width: Math.abs(node.x2 - node.x1),
-          height: Math.abs(node.y2 - node.y1),
-        },
-        strokeRadius(node),
-      )
-  }
-}
-
-function containsRoundedRect(
-  node: Extract<SceneNode, { kind: 'rect' }>,
-  x: number,
-  y: number,
-) {
-  const bounds = normalizeRect(node)
-  if (!containsBounds(bounds, x, y)) return false
-  const radius = Math.max(
-    0,
-    Math.min(node.radius ?? 0, bounds.width / 2, bounds.height / 2),
-  )
-  if (
-    radius === 0 ||
-    (x >= bounds.x + radius && x <= bounds.x + bounds.width - radius) ||
-    (y >= bounds.y + radius && y <= bounds.y + bounds.height - radius)
-  ) {
-    return true
-  }
-  const cornerX =
-    x < bounds.x + radius ? bounds.x + radius : bounds.x + bounds.width - radius
-  const cornerY =
-    y < bounds.y + radius
-      ? bounds.y + radius
-      : bounds.y + bounds.height - radius
-  const dx = x - cornerX
-  const dy = y - cornerY
-  return dx * dx + dy * dy <= radius * radius
-}
-
-function squaredDistanceToRoundedRect(
-  node: Extract<SceneNode, { kind: 'rect' }>,
-  x: number,
-  y: number,
-) {
-  const bounds = normalizeRect(node)
-  const halfWidth = bounds.width / 2
-  const halfHeight = bounds.height / 2
-  const radius = Math.max(0, Math.min(node.radius ?? 0, halfWidth, halfHeight))
-  const offsetX = Math.abs(x - (bounds.x + halfWidth)) - (halfWidth - radius)
-  const offsetY = Math.abs(y - (bounds.y + halfHeight)) - (halfHeight - radius)
-  const outside =
-    Math.sqrt(Math.max(0, offsetX) ** 2 + Math.max(0, offsetY) ** 2) - radius
-  return Math.max(0, outside) ** 2
 }
 
 function containsPolygon(
@@ -509,11 +442,16 @@ function squaredDistanceToPolygons(
   polygons: readonly ScenePolygon[],
   x: number,
   y: number,
+  sx: number,
+  sy: number,
 ) {
   let distance = Infinity
   for (const polygon of polygons) {
     for (const ring of polygon) {
-      distance = Math.min(distance, squaredDistanceToPolyline(ring, x, y, true))
+      distance = Math.min(
+        distance,
+        squaredDistanceToPolyline(ring, x, y, true, sx, sy),
+      )
     }
   }
   return distance
@@ -524,11 +462,13 @@ function squaredDistanceToPolyline(
   x: number,
   y: number,
   closed: boolean,
+  sx: number,
+  sy: number,
 ) {
   if (!points.length) return Infinity
   if (points.length === 1) {
     const point = points[0]!
-    return (point[0] - x) ** 2 + (point[1] - y) ** 2
+    return ((point[0] - x) * sx) ** 2 + ((point[1] - y) * sy) ** 2
   }
   let distance = Infinity
   const segmentCount = closed ? points.length : Math.max(0, points.length - 1)
@@ -537,7 +477,16 @@ function squaredDistanceToPolyline(
     const end = points[(index + 1) % points.length]!
     distance = Math.min(
       distance,
-      squaredDistanceToSegment(start[0], start[1], end[0], end[1], x, y),
+      squaredDistanceToSegment(
+        start[0],
+        start[1],
+        end[0],
+        end[1],
+        x,
+        y,
+        sx,
+        sy,
+      ),
     )
   }
   return distance
@@ -550,55 +499,20 @@ function squaredDistanceToSegment(
   y2: number,
   x: number,
   y: number,
+  sx = 1,
+  sy = 1,
 ) {
-  const dx = x2 - x1
-  const dy = y2 - y1
+  const dx = (x2 - x1) * sx
+  const dy = (y2 - y1) * sy
+  const vx = (x - x1) * sx
+  const vy = (y - y1) * sy
   const length = dx * dx + dy * dy
   const amount = length
-    ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / length))
+    ? Math.max(0, Math.min(1, (vx * dx + vy * dy) / length))
     : 0
-  const offsetX = x - (x1 + amount * dx)
-  const offsetY = y - (y1 + amount * dy)
-  return offsetX * offsetX + offsetY * offsetY
-}
-
-function boundsFromPoints(
-  points: readonly (readonly [number, number])[],
-): ChartBounds | null {
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const point of points) {
-    if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue
-    minX = Math.min(minX, point[0])
-    minY = Math.min(minY, point[1])
-    maxX = Math.max(maxX, point[0])
-    maxY = Math.max(maxY, point[1])
-  }
-  return Number.isFinite(minX)
-    ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
-    : null
-}
-
-function boundsFromPolygons(
-  polygons: readonly ScenePolygon[],
-): ChartBounds | null {
-  return boundsFromPoints(polygons.flatMap((polygon) => polygon.flat()))
-}
-
-function normalizeRect(rect: ChartBounds): ChartBounds {
-  return {
-    x: Math.min(rect.x, rect.x + rect.width),
-    y: Math.min(rect.y, rect.y + rect.height),
-    width: Math.abs(rect.width),
-    height: Math.abs(rect.height),
-  }
-}
-
-function translateBounds(bounds: ChartBounds, x: number, y: number) {
-  const normalized = normalizeRect(bounds)
-  return { ...normalized, x: normalized.x + x, y: normalized.y + y }
+  const rx = vx - amount * dx
+  const ry = vy - amount * dy
+  return rx * rx + ry * ry
 }
 
 function expandBounds(bounds: ChartBounds, amount: number): ChartBounds {
@@ -622,7 +536,12 @@ function intersectBounds(
   const bottomEdge = Math.min(left.y + left.height, right.y + right.height)
   return rightEdge < x || bottomEdge < y
     ? null
-    : { x, y, width: rightEdge - x, height: bottomEdge - y }
+    : {
+        x,
+        y,
+        width: rightEdge - x,
+        height: bottomEdge - y,
+      }
 }
 
 function containsBounds(bounds: ChartBounds, x: number, y: number) {
@@ -639,7 +558,7 @@ function squaredAxisDistance(
   value: number,
   axis: 'x' | 'y',
 ) {
-  const start = axis === 'x' ? bounds.x : bounds.y
+  const start = bounds[axis]
   const size = axis === 'x' ? bounds.width : bounds.height
   const distance =
     value < start
@@ -651,20 +570,9 @@ function squaredAxisDistance(
 }
 
 function squaredDistanceToBounds(bounds: ChartBounds, x: number, y: number) {
-  const normalized = normalizeRect(bounds)
-  const dx =
-    x < normalized.x
-      ? normalized.x - x
-      : x > normalized.x + normalized.width
-        ? x - normalized.x - normalized.width
-        : 0
-  const dy =
-    y < normalized.y
-      ? normalized.y - y
-      : y > normalized.y + normalized.height
-        ? y - normalized.y - normalized.height
-        : 0
-  return dx * dx + dy * dy
+  return (
+    squaredAxisDistance(bounds, x, 'x') + squaredAxisDistance(bounds, y, 'y')
+  )
 }
 
 function strokeRadius(node: GeometricSceneNode) {

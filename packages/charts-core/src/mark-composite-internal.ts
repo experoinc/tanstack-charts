@@ -1,3 +1,4 @@
+import { collectRenderedPoints } from './mark'
 import { resolveCompositeChildMotion } from './composite-motion-internal'
 import { preserveMaterializedPositionChannel } from './materialized-channel-internal'
 import { sceneChildId } from './scene-child-id-internal'
@@ -67,9 +68,7 @@ export function composeInitializedMarks<
   options: ComposeInitializedMarksOptions,
 ): InitializedMarkComposition<TChildren> {
   validateChildren(parentId, children, options.owner)
-  const channels = mergeChildChannels(parentId, children, options)
-  const scales =
-    options.coordinates === 'pixel' ? resolvedPixelScales(children) : undefined
+  const { channels, scales } = mergeChildChannels(parentId, children, options)
   const labels = children.flatMap((child, childIndex) =>
     child.layoutLabels ? [{ child, childIndex }] : [],
   )
@@ -83,9 +82,8 @@ export function composeInitializedMarks<
 
   return {
     channels,
-    ...(children.some((child) => child.seriesFromColor)
-      ? { seriesFromColor: true }
-      : {}),
+    seriesFromColor:
+      children.some((child) => child.seriesFromColor) || undefined,
     childMotions,
     ...(labels.length
       ? {
@@ -105,7 +103,10 @@ export function composeInitializedMarks<
 
       children.forEach((child, childIndex) => {
         const rendered = child.render(childContext(context, scales, childIndex))
-        const childPoints = collectRenderedPoints(rendered)
+        const childPoints = collectRenderedPoints(
+          rendered.nodes,
+          rendered.points,
+        )
         const namespace = childNamespace(parentId, child.id)
         const namespaced = namespaceScene(
           rendered.nodes,
@@ -213,6 +214,13 @@ export function initializeCompositeMark<
 
   return {
     id,
+    ...(children.length &&
+    children.every(
+      (child) =>
+        child.affineLift === 'affine-xy' && !child.focus && !child.states,
+    )
+      ? { affineLift: 'affine-xy' as const }
+      : {}),
     channels: composition.channels,
     ...(composition.seriesFromColor ? { seriesFromColor: true } : {}),
     ...(composition.layoutLabels
@@ -228,7 +236,6 @@ function validateChildren(
   children: readonly AnyInitializedMark[],
   owner: ComposeInitializedMarksOptions['owner'],
 ): void {
-  const childIds = new Set<string>()
   const resolvedIds = new Map<string, string>()
   for (const child of children) {
     if (child.postDomain) {
@@ -241,14 +248,12 @@ function validateChildren(
         `${owner} cannot compose child mark "${child.id}" because it has its own layout`,
       )
     }
-    if (childIds.has(child.id)) {
+    const resolvedId = compositeChildMarkId(parentId, child.id)
+    const previousId = resolvedIds.get(resolvedId)
+    if (previousId === child.id)
       throw new TypeError(
         `${owner} cannot compose duplicate child mark id "${child.id}"`,
       )
-    }
-    childIds.add(child.id)
-    const resolvedId = compositeChildMarkId(parentId, child.id)
-    const previousId = resolvedIds.get(resolvedId)
     if (previousId !== undefined) {
       throw new TypeError(
         `${owner} cannot compose child mark ids "${previousId}" and "${child.id}" because both resolve to namespace "${resolvedId}"`,
@@ -262,16 +267,24 @@ function mergeChildChannels(
   parentId: string,
   children: readonly AnyInitializedMark[],
   options: ComposeInitializedMarksOptions,
-): Readonly<Record<string, MaterializedChannel>> {
+) {
+  const pixels =
+    options.coordinates === 'pixel'
+      ? { x: new Set<number>(), y: new Set<number>() }
+      : undefined
   const merged: Record<string, MaterializedChannel> = {}
 
   for (const child of children) {
     for (const [name, channel] of Object.entries(child.channels)) {
-      if (
-        options.coordinates === 'pixel' &&
-        (channel.scale === 'x' || channel.scale === 'y')
-      ) {
-        validatePixelChannel(child.id, name, channel.scale, channel.values)
+      if (pixels && (channel.scale === 'x' || channel.scale === 'y')) {
+        const axis = channel.scale
+        channel.values.forEach((value, index) => {
+          if (typeof value !== 'number' || !Number.isFinite(value))
+            throw new TypeError(
+              `Resolved child mark "${child.id}" ${axis} channel "${name}" requires finite pixel numbers; received ${String(value)} at index ${index}`,
+            )
+          pixels[axis].add(value)
+        })
         continue
       }
 
@@ -280,40 +293,15 @@ function mergeChildChannels(
     }
   }
 
-  return merged
-}
-
-function validatePixelChannel(
-  markId: string,
-  channelName: string,
-  axis: 'x' | 'y',
-  values: readonly unknown[],
-): void {
-  values.forEach((value, index) => {
-    if (typeof value === 'number' && Number.isFinite(value)) return
-    throw new TypeError(
-      `Resolved child mark "${markId}" ${axis} channel "${channelName}" requires finite pixel numbers; received ${String(value)} at index ${index}`,
-    )
-  })
-}
-
-function resolvedPixelScales(
-  children: readonly AnyInitializedMark[],
-): Readonly<Record<'x' | 'y', ResolvedScale>> {
-  const values = { x: [] as number[], y: [] as number[] }
-  for (const child of children) {
-    for (const channel of Object.values(child.channels)) {
-      if (channel.scale !== 'x' && channel.scale !== 'y') continue
-      values[channel.scale].push(...(channel.values as readonly number[]))
-    }
-  }
   return {
-    x: pixelScale('x', values.x),
-    y: pixelScale('y', values.y),
+    channels: merged,
+    scales: pixels
+      ? { x: pixelScale('x', pixels.x), y: pixelScale('y', pixels.y) }
+      : undefined,
   }
 }
 
-function pixelScale(axis: 'x' | 'y', values: readonly number[]): ResolvedScale {
+function pixelScale(axis: 'x' | 'y', values: Set<number>): ResolvedScale {
   const finitePixel = (value: unknown): number => {
     if (typeof value === 'number' && Number.isFinite(value)) return value
     throw new TypeError(
@@ -323,7 +311,7 @@ function pixelScale(axis: 'x' | 'y', values: readonly number[]): ResolvedScale {
   return {
     id: axis,
     type: 'identity',
-    domain: [...new Set(values)],
+    domain: [...values],
     map: finitePixel,
     invert: finitePixel,
     ticks: [],
@@ -363,13 +351,7 @@ function childNamespace(parentId: string, childId: string): ChildNamespace {
   }
 }
 
-/** Resolves one direct child's stable mark and scene namespace. */
-export function compositeChildMarkId(
-  parentId: string,
-  childId: string,
-): string {
-  return sceneChildId(parentId, childId)
-}
+export const compositeChildMarkId = sceneChildId
 
 function namespaceLabel(
   label: SceneLabel,
@@ -440,15 +422,17 @@ function mapSceneNodes(
   mapPoint: (point: AnyChartPoint) => AnyChartPoint,
 ): readonly SceneNode[] {
   return nodes.map((node): SceneNode => {
-    const key = namespace.identity(node.key)
+    const owners = {
+      key: namespace.identity(node.key),
+      ...(node.pointOwner ? { pointOwner: mapPoint(node.pointOwner) } : {}),
+      ...(node.pointOwners
+        ? { pointOwners: node.pointOwners.map(mapPoint) }
+        : {}),
+    }
     if (node.kind === 'group') {
       return {
         ...node,
-        key,
-        ...(node.pointOwner ? { pointOwner: mapPoint(node.pointOwner) } : {}),
-        ...(node.pointOwners
-          ? { pointOwners: node.pointOwners.map(mapPoint) }
-          : {}),
+        ...owners,
         children: mapSceneNodes(node.children, namespace, mapPoint),
         ...(node.focus
           ? {
@@ -486,20 +470,12 @@ function mapSceneNodes(
     if (node.kind === 'label' || !node.interaction) {
       return {
         ...node,
-        key,
-        ...(node.pointOwner ? { pointOwner: mapPoint(node.pointOwner) } : {}),
-        ...(node.pointOwners
-          ? { pointOwners: node.pointOwners.map(mapPoint) }
-          : {}),
+        ...owners,
       }
     }
     return {
       ...node,
-      key,
-      ...(node.pointOwner ? { pointOwner: mapPoint(node.pointOwner) } : {}),
-      ...(node.pointOwners
-        ? { pointOwners: node.pointOwners.map(mapPoint) }
-        : {}),
+      ...owners,
       interaction: node.interaction.point
         ? { ...node.interaction, point: mapPoint(node.interaction.point) }
         : {
@@ -508,31 +484,4 @@ function mapSceneNodes(
           },
     }
   })
-}
-
-function collectRenderedPoints(
-  scene: MarkScene<any, any, any>,
-): readonly AnyChartPoint[] {
-  const points = scene.points ? [...scene.points] : []
-  const seen = new Set(points)
-  const visit = (nodes: readonly SceneNode[]) => {
-    for (const node of nodes) {
-      if (node.kind === 'group') {
-        if (!node.focus) visit(node.children)
-        continue
-      }
-      if (node.kind === 'label' || !node.interaction) continue
-      const interaction = node.interaction
-      const candidates = interaction.point
-        ? [interaction.point]
-        : interaction.points
-      for (const point of candidates) {
-        if (seen.has(point)) continue
-        seen.add(point)
-        points.push(point)
-      }
-    }
-  }
-  visit(scene.nodes)
-  return points
 }

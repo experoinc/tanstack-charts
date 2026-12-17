@@ -2,6 +2,7 @@ import {
   channelValues,
   createMark,
   inferredKeyValues,
+  affinePathEligibility,
   isChartKey,
   isChartValue,
   isFiniteNumber,
@@ -150,9 +151,11 @@ export function areaY<TDatum>(
         else groups.set(key, [index])
       })
 
+      const states = markStates(data, options.states)
       return {
         id,
-        states: markStates(data, options.states),
+        ...affinePathEligibility({ curve: options.curve, states }),
+        states,
         seriesFromColor: options.z === undefined && options.color !== undefined,
         channels: {
           x: { scale: xScale, values: xValues.filter(isChartValue) },

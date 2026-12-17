@@ -1,3 +1,4 @@
+import { boundsForNode, normalizeRect } from './scene-bounds-internal'
 import { escapeAttribute } from './markup-internal'
 import { mountChartRenderer } from './renderer'
 import { createChartRuntime } from './runtime'
@@ -32,6 +33,12 @@ import type {
   SceneStyle,
 } from './types'
 import { resolveRectCornerRadii } from './renderer-rect'
+import {
+  composeGroupTransform,
+  identitySceneTransform,
+  transformBounds,
+  type SceneAffineTransform,
+} from './scene-transform-internal'
 
 export interface CanvasChartRendererOptions {
   pixelRatio?: number
@@ -202,7 +209,7 @@ function createUniversalCanvasChartRenderer(
     >(container: HTMLElement, requestRender: (force?: boolean) => void) {
       const document = container.ownerDocument
       const view = document.defaultView
-      const root = findOrCreateRoot(container)
+      const root = findOrCreateRoot(container, 'ts-chart-canvas')
       const backgroundCanvas = findOrCreateCanvas(
         root,
         'ts-chart-canvas__background',
@@ -224,11 +231,13 @@ function createUniversalCanvasChartRenderer(
       )
       const resolver = new CanvasPaintResolver(root)
       const mutationObserver = observeTheme(container, requestRender)
-      const colorScheme = view?.matchMedia?.('(prefers-color-scheme: dark)')
-      const forcedColors = view?.matchMedia?.('(forced-colors: active)')
+      const media = [
+        '(prefers-color-scheme: dark)',
+        '(forced-colors: active)',
+      ].map((query) => view?.matchMedia?.(query))
       const handleEnvironmentChange = () => requestRender(true)
-      colorScheme?.addEventListener?.('change', handleEnvironmentChange)
-      forcedColors?.addEventListener?.('change', handleEnvironmentChange)
+      for (const query of media)
+        query?.addEventListener?.('change', handleEnvironmentChange)
       view?.addEventListener('resize', handleEnvironmentChange)
 
       let scene: ChartScene<TDatum, TXValue, TYValue> | undefined
@@ -277,7 +286,7 @@ function createUniversalCanvasChartRenderer(
           cancelAnimation()
           backgroundAnimationActive = false
           cancelAnimation = () => {}
-          configureRoot(root, options)
+          configureRoot(root, nextScene, options, 'ts-chart-canvas')
           resolver.refresh()
           const nextPixelRatio = resolvePixelRatio(
             rendererOptions.pixelRatio,
@@ -290,13 +299,14 @@ function createUniversalCanvasChartRenderer(
             scene.height === nextScene.height &&
             pixelRatio === nextPixelRatio
           pixelRatio = nextPixelRatio
-          sizeCanvas(backgroundCanvas, nextScene, pixelRatio)
-          sizeCanvas(canvas, nextScene, pixelRatio)
-          sizeCanvas(sceneCanvas, nextScene, pixelRatio)
-          sizeCanvas(focusUnderCanvas, nextScene, pixelRatio)
-          sizeCanvas(focusCanvas, nextScene, pixelRatio)
-          root.dataset.tsChartWidth = String(nextScene.width)
-          root.dataset.tsChartHeight = String(nextScene.height)
+          for (const layer of [
+            backgroundCanvas,
+            canvas,
+            sceneCanvas,
+            focusUnderCanvas,
+            focusCanvas,
+          ])
+            sizeCanvas(layer, nextScene, pixelRatio)
           root.dataset.tsChartPixelRatio = String(pixelRatio)
           clearCanvas(focusUnderCanvas, nextScene, pixelRatio)
           clearCanvas(focusCanvas, nextScene, pixelRatio)
@@ -323,14 +333,7 @@ function createUniversalCanvasChartRenderer(
           stateTransition = undefined
           markStatePainted = false
         },
-        clientToScene(currentScene, clientX, clientY) {
-          const bounds = root.getBoundingClientRect()
-          if (!bounds.width || !bounds.height) return null
-          return {
-            x: ((clientX - bounds.left) / bounds.width) * currentScene.width,
-            y: ((clientY - bounds.top) / bounds.height) * currentScene.height,
-          }
-        },
+        clientToScene: clientToScene(root),
         supportsStateFocus: true,
         paintFocus(focus, pointer, cursor, options) {
           if (!scene || destroyed) return
@@ -410,8 +413,8 @@ function createUniversalCanvasChartRenderer(
           destroyed = true
           cancelAnimation()
           mutationObserver?.disconnect()
-          colorScheme?.removeEventListener?.('change', handleEnvironmentChange)
-          forcedColors?.removeEventListener?.('change', handleEnvironmentChange)
+          for (const query of media)
+            query?.removeEventListener?.('change', handleEnvironmentChange)
           view?.removeEventListener('resize', handleEnvironmentChange)
           resolver.destroy()
         },
@@ -444,13 +447,7 @@ export function createLayeredChartRenderer(
     capabilities: defaultRenderer.capabilities,
     prerender(scene, options) {
       const layers = chartRenderLayers(scene, defaultRenderer)
-      const className = options.className
-        ? `ts-chart ts-chart-layers ${options.className}`
-        : 'ts-chart ts-chart-layers'
-      const description = options.ariaDescription
-        ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
-        : ''
-      return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${integer(scene.width)}" data-ts-chart-height="${integer(scene.height)}" style="display:block;position:relative;width:100%;height:100%;overflow:visible">${layers
+      return `${shellStart(scene, options, 'ts-chart-layers')}${layers
         .map(
           (layer, index) =>
             `<div class="ts-chart-layer" data-ts-chart-layer="${index}" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">${layer.renderer.prerender(layerScene(scene, layer, index), layerOptions(options, index))}</div>`,
@@ -458,7 +455,7 @@ export function createLayeredChartRenderer(
         .join('')}</div>`
     },
     mount(container, requestRender) {
-      const root = findOrCreateLayerRoot(container)
+      const root = findOrCreateRoot(container, 'ts-chart-layers')
       const presentationListeners = new Set<
         (points: readonly ChartPoint<any, any, any>[]) => void
       >()
@@ -495,7 +492,7 @@ export function createLayeredChartRenderer(
         },
         render(nextScene, options) {
           if (destroyed) return
-          configureLayerRoot(root, nextScene, options)
+          configureRoot(root, nextScene, options, 'ts-chart-layers')
           const nextLayers = chartRenderLayers(nextScene, defaultRenderer)
           const reusedLayers = sameLayerRenderers(mounted, nextLayers)
           if (!reusedLayers) {
@@ -521,14 +518,7 @@ export function createLayeredChartRenderer(
           renderedLayers = nextLayers
           scene = nextScene
         },
-        clientToScene(currentScene, clientX, clientY) {
-          const bounds = root.getBoundingClientRect()
-          if (!bounds.width || !bounds.height) return null
-          return {
-            x: ((clientX - bounds.left) / bounds.width) * currentScene.width,
-            y: ((clientY - bounds.top) / bounds.height) * currentScene.height,
-          }
-        },
+        clientToScene: clientToScene(root),
         getPresentationPoints() {
           return defaultSurface()?.getPresentationPoints?.()
         },
@@ -714,24 +704,13 @@ function layerOptions(
   }
 }
 
-function findOrCreateLayerRoot(container: HTMLElement): HTMLDivElement {
-  const existing = container.querySelector<HTMLDivElement>(
-    ':scope > .ts-chart-layers',
-  )
-  if (existing) return existing
-  const root = container.ownerDocument.createElement('div')
-  container.replaceChildren(root)
-  return root
-}
-
-function configureLayerRoot(
+function configureRoot(
   root: HTMLDivElement,
   scene: ChartScene,
   options: ChartSurfaceRenderOptions,
+  kind: 'ts-chart-canvas' | 'ts-chart-layers',
 ) {
-  const className = options.className
-    ? `ts-chart ts-chart-layers ${options.className}`
-    : 'ts-chart ts-chart-layers'
+  const className = `ts-chart ${kind}${options.className ? ' ' + options.className : ''}`
   if (root.className !== className) root.className = className
   setAttributeIfChanged(root, 'role', 'img')
   setAttributeIfChanged(root, 'aria-roledescription', 'chart')
@@ -844,24 +823,49 @@ export function mountCanvasChart<
   }
 }
 
+function shellStart(
+  scene: ChartScene,
+  options: ChartSurfaceRenderOptions,
+  kind: 'ts-chart-layers' | 'ts-chart-canvas',
+  ratio = '',
+) {
+  const className = `ts-chart ${kind}${options.className ? ' ' + options.className : ''}`
+  const description = options.ariaDescription
+    ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
+    : ''
+  return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${integer(scene.width)}" data-ts-chart-height="${integer(scene.height)}"${ratio} style="display:block;position:relative;width:100%;height:100%;overflow:visible">`
+}
 function renderCanvasShell(
   scene: ChartScene,
   options: ChartSurfaceRenderOptions,
 ): string {
-  const className = options.className
-    ? `ts-chart ts-chart-canvas ${options.className}`
-    : 'ts-chart ts-chart-canvas'
-  const description = options.ariaDescription
-    ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
-    : ''
-  const width = integer(scene.width)
-  const height = integer(scene.height)
-  return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${width}" data-ts-chart-height="${height}" data-ts-chart-pixel-ratio="1" style="display:block;position:relative;width:100%;height:100%;overflow:visible"><canvas class="ts-chart-canvas__background" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus-under" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__scene" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__base" width="${width}" height="${height}" aria-hidden="true" style="display:none"></canvas></div>`
+  const layers = ['background', 'focus-under', 'scene', 'focus', 'base'].map(
+    (name) => {
+      const style =
+        name === 'base'
+          ? 'display:none'
+          : 'display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
+      return `<canvas class="ts-chart-canvas__${name}" width="${integer(scene.width)}" height="${integer(scene.height)}" aria-hidden="true" style="${style}"></canvas>`
+    },
+  )
+  return (
+    shellStart(
+      scene,
+      options,
+      'ts-chart-canvas',
+      ' data-ts-chart-pixel-ratio="1"',
+    ) +
+    layers.join('') +
+    '</div>'
+  )
 }
 
-function findOrCreateRoot(container: HTMLElement): HTMLDivElement {
+function findOrCreateRoot(
+  container: HTMLElement,
+  className: string,
+): HTMLDivElement {
   const existing = container.querySelector<HTMLDivElement>(
-    ':scope > .ts-chart-canvas',
+    `:scope > .${className}`,
   )
   if (existing) return existing
   const root = container.ownerDocument.createElement('div')
@@ -888,31 +892,6 @@ function findOrCreateCanvas(
   })
   root.append(canvas)
   return canvas
-}
-
-function configureRoot(
-  root: HTMLDivElement,
-  options: ChartSurfaceRenderOptions,
-): void {
-  root.className = options.className
-    ? `ts-chart ts-chart-canvas ${options.className}`
-    : 'ts-chart ts-chart-canvas'
-  root.setAttribute('role', 'img')
-  root.setAttribute('aria-roledescription', 'chart')
-  root.setAttribute('aria-label', options.ariaLabel)
-  if (options.ariaDescription) {
-    root.setAttribute('aria-description', options.ariaDescription)
-  } else {
-    root.removeAttribute('aria-description')
-  }
-  root.tabIndex = options.tabIndex ?? 0
-  Object.assign(root.style, {
-    display: 'block',
-    position: 'relative',
-    width: '100%',
-    height: '100%',
-    overflow: 'visible',
-  })
 }
 
 function resolvePixelRatio(
@@ -1226,56 +1205,71 @@ function paintNode(
   painter: ScenePainter,
   node: SceneNode,
   parent: PaintState,
+  transform: SceneAffineTransform = identitySceneTransform,
 ): void {
   const state = resolveStyle(parent, node.style)
   const { context } = painter
+  const { sx, sy, tx, ty } = transform
+
   context.save()
 
   try {
+    if (
+      transform !== identitySceneTransform &&
+      (node.kind === 'dot' || node.kind === 'rect' || node.kind === 'label')
+    )
+      context.transform(sx, 0, 0, sy, tx, ty)
     switch (node.kind) {
       case 'group': {
         if (node.focus) return
-        context.translate(node.translateX ?? 0, node.translateY ?? 0)
+        const next = composeGroupTransform(transform, node)
+        const scaled = next.sx !== 1 || next.sy !== 1
+        if (!scaled) context.translate(next.tx, next.ty)
         if (node.clip) {
+          const clip = scaled ? transformBounds(node.clip, next) : node.clip
           context.beginPath()
-          context.rect(
-            node.clip.x,
-            node.clip.y,
-            node.clip.width,
-            node.clip.height,
-          )
+          context.rect(clip.x, clip.y, clip.width, clip.height)
           context.clip()
         }
-        paintNodes(painter, node.children, state)
+        if (scaled) {
+          for (const child of node.children)
+            paintNode(painter, child, state, next)
+        } else paintNodes(painter, node.children, state)
         return
       }
       case 'rule':
         context.beginPath()
-        context.moveTo(node.x1, node.y1)
-        context.lineTo(node.x2, node.y2)
-        strokeCurrentPath(painter, state, boundsForNode(node))
+        context.moveTo(node.x1 * sx + tx, node.y1 * sy + ty)
+        context.lineTo(node.x2 * sx + tx, node.y2 * sy + ty)
+        strokeCurrentPath(
+          painter,
+          state,
+          transformedBounds(boundsForNode(node), transform),
+        )
         return
-      case 'polyline': {
-        if (node.path) {
-          const path = pathFromData(painter, node.path)
-          paintPath(painter, path, state, boundsForNode(node))
-        } else {
-          beginPointPath(context, node.points, false)
-          paintCurrentPath(painter, state, boundsForNode(node))
-        }
-        return
-      }
+      case 'polyline':
       case 'area': {
-        if (node.polygons !== undefined) {
-          beginPolygonPath(context, node.polygons)
-          paintCurrentPath(painter, state, boundsForNode(node), 'evenodd')
-        } else if (node.path) {
-          const path = pathFromData(painter, node.path)
-          paintPath(painter, path, state, boundsForNode(node))
-        } else {
-          beginPointPath(context, node.points, true)
-          paintCurrentPath(painter, state, boundsForNode(node))
+        const localBounds = boundsForNode(node)
+        const polygons = node.kind === 'area' ? node.polygons : undefined
+        if (polygons) beginPolygonPath(context, polygons, transform)
+        else if (node.path)
+          return paintPathData(
+            painter,
+            node.path,
+            state,
+            localBounds,
+            transform,
+          )
+        else {
+          context.beginPath()
+          appendPointPath(context, node.points, node.kind === 'area', transform)
         }
+        paintCurrentPath(
+          painter,
+          state,
+          transformedBounds(localBounds, transform),
+          polygons ? 'evenodd' : undefined,
+        )
         return
       }
       case 'dot':
@@ -1284,25 +1278,15 @@ function paintNode(
         paintCurrentPath(painter, state, boundsForNode(node))
         return
       case 'rect':
-        if (node.cornerRadii === undefined) {
-          beginRoundedRect(
-            context,
-            node.x,
-            node.y,
-            node.width,
-            node.height,
-            node.radius ?? 0,
-          )
-        } else {
-          beginCornerRadiiRect(
-            context,
-            node.x,
-            node.y,
-            node.width,
-            node.height,
-            node.cornerRadii,
-          )
-        }
+        const radius = node.radius ?? 0
+        beginCornerRadiiRect(
+          context,
+          node.x,
+          node.y,
+          node.width,
+          node.height,
+          node.cornerRadii ?? [radius, radius, radius, radius],
+        )
         paintCurrentPath(painter, state, boundsForNode(node))
         return
       case 'label':
@@ -1357,88 +1341,85 @@ function usesGradient(state: PaintState): boolean {
   )
 }
 
+const paintProperties = /* @__PURE__ */ Object.keys(
+  defaultPaint,
+) as (keyof PaintState)[]
 function samePaintState(left: PaintState, right: PaintState): boolean {
-  return (
-    left.fill === right.fill &&
-    left.fillOpacity === right.fillOpacity &&
-    left.stroke === right.stroke &&
-    left.strokeOpacity === right.strokeOpacity &&
-    left.strokeWidth === right.strokeWidth &&
-    left.opacity === right.opacity &&
-    left.lineCap === right.lineCap &&
-    left.lineJoin === right.lineJoin &&
-    left.strokeDasharray === right.strokeDasharray
-  )
+  if (left === right) return true
+  for (const key of paintProperties) if (left[key] !== right[key]) return false
+  return true
 }
 
-function pathFromData(painter: ScenePainter, data: string): Path2D {
-  if (!painter.Path) {
+function transformedBounds(
+  bounds: ChartBounds | null,
+  transform: SceneAffineTransform,
+): ChartBounds | null {
+  return bounds && transform !== identitySceneTransform
+    ? transformBounds(bounds, transform)
+    : bounds
+}
+
+function paintPathData(
+  painter: ScenePainter,
+  data: string,
+  state: PaintState,
+  localBounds: ChartBounds | null,
+  transform: SceneAffineTransform,
+): void {
+  const { Path, context } = painter
+  if (!Path)
     throw new Error(
       'Canvas rendering of curved, polar, or geographic paths requires Path2D.',
     )
+  const path = new Path(data)
+  if (transform !== identitySceneTransform) {
+    const { sx, sy, tx, ty } = transform
+    const projected = new Path()
+    if (typeof projected.addPath === 'function') {
+      projected.addPath(path, { a: sx, b: 0, c: 0, d: sy, e: tx, f: ty })
+      return paintCurrentPath(
+        painter,
+        state,
+        transformedBounds(localBounds, transform),
+        undefined,
+        projected,
+      )
+    }
+    if (hasStroke(state))
+      throw new Error(
+        'Canvas scaled path strokes require Path2D.addPath to preserve stroke width.',
+      )
+    context.transform(sx, 0, 0, sy, tx, ty)
   }
-  return new painter.Path(data)
+  paintCurrentPath(painter, state, localBounds, undefined, path)
 }
 
-function beginPointPath(
+function appendPointPath(
   context: CanvasRenderingContext2D,
   points: readonly (readonly [number, number])[],
   close: boolean,
+  transform: SceneAffineTransform = identitySceneTransform,
 ): void {
-  context.beginPath()
-  points.forEach(([x, y], index) => {
+  const { sx, sy, tx, ty } = transform
+  for (let index = 0; index < points.length; index += 1) {
+    const point = points[index]!
+    const x = point[0] * sx + tx
+    const y = point[1] * sy + ty
     if (index === 0) context.moveTo(x, y)
     else context.lineTo(x, y)
-  })
+  }
   if (close && points.length) context.closePath()
 }
 
 function beginPolygonPath(
   context: CanvasRenderingContext2D,
   polygons: readonly ScenePolygon[],
+  transform: SceneAffineTransform = identitySceneTransform,
 ): void {
   context.beginPath()
   for (const polygon of polygons) {
-    for (const ring of polygon) {
-      ring.forEach(([x, y], index) => {
-        if (index === 0) context.moveTo(x, y)
-        else context.lineTo(x, y)
-      })
-      if (ring.length) context.closePath()
-    }
+    for (const ring of polygon) appendPointPath(context, ring, true, transform)
   }
-}
-
-function beginRoundedRect(
-  context: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-): void {
-  const resolved = Math.max(0, Math.min(radius, width / 2, height / 2))
-  context.beginPath()
-  if (resolved === 0) {
-    context.rect(x, y, width, height)
-    return
-  }
-  context.moveTo(x + resolved, y)
-  context.lineTo(x + width - resolved, y)
-  context.arcTo(x + width, y, x + width, y + resolved, resolved)
-  context.lineTo(x + width, y + height - resolved)
-  context.arcTo(
-    x + width,
-    y + height,
-    x + width - resolved,
-    y + height,
-    resolved,
-  )
-  context.lineTo(x + resolved, y + height)
-  context.arcTo(x, y + height, x, y + height - resolved, resolved)
-  context.lineTo(x, y + resolved)
-  context.arcTo(x, y, x + resolved, y, resolved)
-  context.closePath()
 }
 
 function beginCornerRadiiRect(
@@ -1478,83 +1459,46 @@ function beginCornerRadiiRect(
   context.closePath()
 }
 
-function paintPath(
-  painter: ScenePainter,
-  path: Path2D,
-  state: PaintState,
-  bounds: ChartBounds | null,
-): void {
-  fillPath(painter, state, bounds, path)
-  strokePath(painter, state, bounds, path)
-}
-
 function paintCurrentPath(
   painter: ScenePainter,
   state: PaintState,
   bounds: ChartBounds | null,
   fillRule?: CanvasFillRule,
-): void {
-  fillCurrentPath(painter, state, bounds, fillRule)
-  strokeCurrentPath(painter, state, bounds)
+  path?: Path2D,
+) {
+  fillPath(painter, state, bounds, { path, fillRule })
+  strokeCurrentPath(painter, state, bounds, path)
 }
 
 function fillPath(
   painter: ScenePainter,
   state: PaintState,
   bounds: ChartBounds | null,
-  path: Path2D,
-): void {
+  target: FillTarget,
+) {
   const radial = resolveRadialFill(painter, state.fill, bounds)
   if (radial) {
-    fillObjectBoundingBoxRadial(painter, state, radial, { path })
+    fillObjectBoundingBoxRadial(painter, state, radial, target)
     return
   }
   const fill = resolvePaint(painter, state.fill, bounds)
   if (!fill) return
   painter.context.globalAlpha = state.opacity * state.fillOpacity
   painter.context.fillStyle = fill
-  fillTarget(painter.context, { path })
-}
-
-function strokePath(
-  painter: ScenePainter,
-  state: PaintState,
-  bounds: ChartBounds | null,
-  path: Path2D,
-): void {
-  const stroke = resolveStrokePaint(painter, state, bounds)
-  if (!stroke) return
-  configureStroke(painter.context, state, stroke)
-  painter.context.stroke(path)
-}
-
-function fillCurrentPath(
-  painter: ScenePainter,
-  state: PaintState,
-  bounds: ChartBounds | null,
-  fillRule?: CanvasFillRule,
-): void {
-  const radial = resolveRadialFill(painter, state.fill, bounds)
-  if (radial) {
-    fillObjectBoundingBoxRadial(painter, state, radial, { fillRule })
-    return
-  }
-  const fill = resolvePaint(painter, state.fill, bounds)
-  if (!fill) return
-  painter.context.globalAlpha = state.opacity * state.fillOpacity
-  painter.context.fillStyle = fill
-  fillTarget(painter.context, { fillRule })
+  paintTarget(painter.context, 'fill', target)
 }
 
 function strokeCurrentPath(
   painter: ScenePainter,
   state: PaintState,
   bounds: ChartBounds | null,
+  path?: Path2D,
 ): void {
   const stroke = resolveStrokePaint(painter, state, bounds)
   if (!stroke) return
   configureStroke(painter.context, state, stroke)
-  painter.context.stroke()
+  if (path) painter.context.stroke(path)
+  else painter.context.stroke()
 }
 
 function configureStroke(
@@ -1570,12 +1514,17 @@ function configureStroke(
   context.setLineDash(parseDasharray(state.strokeDasharray))
 }
 
+function hasStroke(state: PaintState) {
+  return (
+    state.stroke && state.strokeWidth > 0 && Number.isFinite(state.strokeWidth)
+  )
+}
 function resolveStrokePaint(
   painter: ScenePainter,
   state: PaintState,
   bounds: ChartBounds | null,
 ) {
-  if (!Number.isFinite(state.strokeWidth) || state.strokeWidth <= 0) return null
+  if (!hasStroke(state)) return null
   rejectRadialStroke(painter, state.stroke)
   return resolvePaint(painter, state.stroke, bounds)
 }
@@ -1771,7 +1720,7 @@ function fillObjectBoundingBoxRadial(
   if (stops.length === 1 || (radius === 0 && fx === cx && fy === cy)) {
     painter.context.globalAlpha = state.opacity * state.fillOpacity
     painter.context.fillStyle = stops[stops.length - 1]!.color
-    fillTarget(painter.context, target)
+    paintTarget(painter.context, 'fill', target)
     return
   }
   if (radius === 0) return
@@ -1779,7 +1728,7 @@ function fillObjectBoundingBoxRadial(
   const { context } = painter
   context.save()
   try {
-    clipTarget(context, target)
+    paintTarget(context, 'clip', target)
     context.transform(bounds.width, 0, 0, bounds.height, bounds.x, bounds.y)
     const canvasGradient = context.createRadialGradient(
       fx,
@@ -1822,103 +1771,28 @@ function resolveGradientStops(
   return resolved
 }
 
-function fillTarget(
+function paintTarget(
   context: CanvasRenderingContext2D,
+  operation: 'fill' | 'clip',
   target: FillTarget,
-): void {
-  if (target.path) {
-    if (target.fillRule === undefined) context.fill(target.path)
-    else context.fill(target.path, target.fillRule)
-  } else if (target.fillRule === undefined) context.fill()
-  else context.fill(target.fillRule)
-}
-
-function clipTarget(
-  context: CanvasRenderingContext2D,
-  target: FillTarget,
-): void {
-  if (target.path) {
-    if (target.fillRule === undefined) context.clip(target.path)
-    else context.clip(target.path, target.fillRule)
-  } else if (target.fillRule === undefined) context.clip()
-  else context.clip(target.fillRule)
+) {
+  const { path, fillRule } = target
+  if (path) context[operation](path)
+  else if (fillRule) context[operation](fillRule)
+  else context[operation]()
 }
 
 function normalizePaintBounds(bounds: ChartBounds): ChartBounds | null {
-  if (
-    !Number.isFinite(bounds.x) ||
-    !Number.isFinite(bounds.y) ||
-    !Number.isFinite(bounds.width) ||
-    !Number.isFinite(bounds.height)
-  ) {
-    return null
-  }
-  return {
-    x: bounds.width < 0 ? bounds.x + bounds.width : bounds.x,
-    y: bounds.height < 0 ? bounds.y + bounds.height : bounds.y,
-    width: Math.abs(bounds.width),
-    height: Math.abs(bounds.height),
-  }
+  return [bounds.x, bounds.y, bounds.width, bounds.height].every(
+    Number.isFinite,
+  )
+    ? normalizeRect(bounds)
+    : null
 }
 
 function clampUnit(value: number): number {
   if (Number.isNaN(value)) return 0
   return Math.max(0, Math.min(1, value))
-}
-
-function boundsForNode(node: Exclude<SceneNode, { kind: 'group' | 'label' }>) {
-  switch (node.kind) {
-    case 'rule':
-      return boundsFromPoints([
-        [node.x1, node.y1],
-        [node.x2, node.y2],
-      ])
-    case 'polyline':
-      return boundsFromPoints(node.points)
-    case 'area':
-      return node.polygons === undefined
-        ? boundsFromPoints(node.points)
-        : boundsFromPolygons(node.polygons)
-    case 'dot':
-      return {
-        x: node.x - node.radius,
-        y: node.y - node.radius,
-        width: node.radius * 2,
-        height: node.radius * 2,
-      }
-    case 'rect':
-      return { x: node.x, y: node.y, width: node.width, height: node.height }
-  }
-}
-
-function boundsFromPolygons(
-  polygons: readonly ScenePolygon[],
-): ChartBounds | null {
-  return boundsFromPoints(polygons.flatMap((polygon) => polygon.flat()))
-}
-
-function boundsFromPoints(
-  points: readonly (readonly [number, number])[],
-): ChartBounds | null {
-  if (!points.length) return null
-  let minX = Number.POSITIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  for (const [x, y] of points) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null
-  return {
-    x: minX,
-    y: minY,
-    width: Math.max(0, maxX - minX),
-    height: Math.max(0, maxY - minY),
-  }
 }
 
 function parseDasharray(value: string): number[] {
@@ -2044,4 +1918,15 @@ function requiredContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
 
 function integer(value: number): string {
   return String(Math.max(0, Math.round(value)))
+}
+
+function clientToScene(root: HTMLElement) {
+  return (currentScene: ChartScene, clientX: number, clientY: number) => {
+    const bounds = root.getBoundingClientRect()
+    if (!bounds.width || !bounds.height) return null
+    return {
+      x: ((clientX - bounds.left) / bounds.width) * currentScene.width,
+      y: ((clientY - bounds.top) / bounds.height) * currentScene.height,
+    }
+  }
 }

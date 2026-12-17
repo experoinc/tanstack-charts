@@ -524,6 +524,10 @@ const callbackInventory = {
   // Exact D3-compatible protocols retain their upstream positional shape.
   upstreamProtocol: [
     [
+      '@tanstack/charts:src/affine-lift-internal.ts:createAxisKernel',
+      '$call.baseScale',
+    ],
+    [
       '@tanstack/alpine-charts:src/index.ts:AlpineDirectiveUtilities',
       'cleanup cleanup.callback effect effect.callback evaluateLater evaluateLater.$return evaluateLater.receiver',
     ],
@@ -604,6 +608,26 @@ const callbackInventory = {
   // Consumer-called handles and lifecycle/service protocols are methods, not
   // application callbacks.
   serviceMethod: [
+    [
+      '@tanstack/charts:src/affine-lift-internal.ts:ViewportAffineKernel',
+      'mapBase resolve safe changed plan',
+    ],
+    [
+      '@tanstack/charts:src/affine-lift-internal.ts:ResolvedMarkViewportAffine',
+      'present',
+    ],
+    [
+      '@tanstack/charts:src/svg-retention-internal.ts:PaintedElement',
+      'getAttribute querySelectorAll',
+    ],
+    [
+      '@tanstack/charts:src/svg-retention-internal.ts:planViewportPaint',
+      '$call.serialize commit paint paint.$return paint.draw',
+    ],
+    [
+      '@tanstack/charts:src/coordinates.ts:ChartViewportAffineLift',
+      '__@affineStrategy',
+    ],
     [
       '@tanstack/charts:src/dom-types.ts:ChartHostControlExtensionContext',
       'setStateFocus',

@@ -173,6 +173,7 @@
     "./react/tooltip": "./src/react-tooltip.ts",
     "./react-native": "./src/react-native.ts",
     "./react-native/tooltip": "./src/react-native-tooltip.ts",
+    "./coordinates": "./src/coordinates.ts",
     "./universal": "./src/universal.ts",
     "./reconcile": "./src/reconcile.ts",
     "./rect": "./src/rect.ts",
@@ -522,6 +523,10 @@
         "types": "./dist/react-native/tooltip-entry.d.ts",
         "react-native": "./dist/react-native/tooltip-entry.native.js",
         "import": "./dist/react-native/tooltip-entry.js"
+      },
+      "./coordinates": {
+        "types": "./dist/coordinates.d.ts",
+        "import": "./dist/coordinates.js"
       },
       "./universal": {
         "types": "./dist/universal.d.ts",

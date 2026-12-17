@@ -1,3 +1,5 @@
+export type { ChartViewportAffineLift } from './coordinates'
+export { affineLift } from './coordinates'
 export { areaY } from './area'
 export type { AreaYOptions } from './area'
 export { arrow } from './arrow'
@@ -34,6 +36,7 @@ export type {
   CrosshairRuleOptions,
 } from './crosshair'
 export { d3Curve } from './d3-shape'
+export type { D3CurveOptions } from './d3-shape'
 export { differenceX, differenceY } from './difference'
 export type {
   DifferenceAreaDatum,

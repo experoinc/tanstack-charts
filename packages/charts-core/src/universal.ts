@@ -1,3 +1,5 @@
+export type { ChartViewportAffineLift } from './coordinates'
+export { affineLift } from './coordinates'
 export { areaY } from './area'
 export { areaX } from './area-x'
 export { arrow } from './arrow'

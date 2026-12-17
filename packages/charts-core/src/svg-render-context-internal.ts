@@ -28,3 +28,6 @@ export function withSvgRenderChildren<T>(
     else childrenByOptions.delete(options)
   }
 }
+
+// Only populated during synchronous reconciliation of a retained SVG frame.
+export const retainedElements = new Set<object>()

@@ -1,5 +1,7 @@
 import { isChartKey, valueKey } from './scales'
 import type {
+  ChartPoint,
+  SceneNode,
   Channel,
   ChannelAccessor,
   ChartKey,
@@ -180,6 +182,12 @@ export function channelValues<TDatum, TValue>(
   return data.map((datum, index) => fallback(datum, { index, data }))
 }
 
+function fieldValue(datum: unknown, key: PropertyKey) {
+  return datum !== null && typeof datum === 'object'
+    ? (datum as Record<PropertyKey, unknown>)[key]
+    : undefined
+}
+
 export function inferredKeyValues<TDatum>(
   data: readonly TDatum[],
   key: Channel<TDatum, ChartKey> | undefined,
@@ -195,18 +203,8 @@ export function inferredKeyValues<TDatum>(
   }
 
   const candidates = [
-    data.map((datum) =>
-      datum != null && typeof datum === 'object'
-        ? (datum as Record<string, unknown>).id
-        : undefined,
-    ),
-    data.map((datum) => {
-      if (datum == null || typeof datum !== 'object') return undefined
-      const nested = (datum as Record<string, unknown>).data
-      return nested != null && typeof nested === 'object'
-        ? (nested as Record<string, unknown>).id
-        : undefined
-    }),
+    data.map((datum) => fieldValue(datum, 'id')),
+    data.map((datum) => fieldValue(fieldValue(datum, 'data'), 'id')),
     ...(options.candidates ?? []),
   ]
 
@@ -287,4 +285,60 @@ function warnAboutKeyFallback(
     `TanStack Charts could not infer a unique key for mark "${markId}". ` +
       'Using row position; supply key for stable identity across updates.',
   )
+}
+
+/** Filtered scenes also need decorative owners and focus candidates. */
+export function collectRenderedPoints(
+  nodes: readonly SceneNode[],
+  emitted: readonly ChartPoint[] | undefined,
+  includeOwners = false,
+): readonly ChartPoint[] {
+  const points = emitted ? [...emitted] : []
+  const seen = new Set(points)
+  const add = (point: ChartPoint) => {
+    if (!seen.has(point)) {
+      seen.add(point)
+      points.push(point)
+    }
+  }
+  const visit = (children: readonly SceneNode[]) => {
+    for (const node of children) {
+      if (includeOwners) {
+        if (node.pointOwner) add(node.pointOwner)
+        node.pointOwners?.forEach(add)
+      }
+      if (node.kind === 'group') {
+        if (node.focus) {
+          if (!includeOwners) continue
+          node.focus.points.forEach(add)
+          node.focus.activePoints?.forEach(add)
+          if (node.focus.candidates) visit(node.focus.candidates)
+        }
+        if (includeOwners) node.states?.points.forEach(add)
+        visit(node.children)
+      } else if (node.kind !== 'label' && node.interaction) {
+        if (node.interaction.point) add(node.interaction.point)
+        else node.interaction.points.forEach(add)
+      }
+    }
+  }
+  visit(nodes)
+  return points
+}
+
+export function affinePathEligibility(options: {
+  curve?: { readonly affineEquivariant?: true }
+  states?: unknown
+  points?: unknown
+  strokeDasharray?: unknown
+}) {
+  const { curve, states, points, strokeDasharray } = options
+  if (
+    states ||
+    points ||
+    strokeDasharray !== undefined ||
+    (curve && !curve.affineEquivariant)
+  )
+    return {}
+  return { affineLift: 'affine-xy' as const }
 }

@@ -14,6 +14,7 @@ export interface RollingPathSnapshot {
   chart: ChartBounds
   yScale: ResolvedScale
   viewportTranslate: Readonly<{ x: number; y: number }>
+  viewportScale?: Readonly<{ x: number; y: number }>
   clipped: boolean
   customPath: boolean
 }
@@ -65,12 +66,14 @@ export function resolveRollingPathPlan(
 
   if (!previous.clipped || !next.clipped) return invalid('missing-clip')
   if (previous.kind !== next.kind) return invalid('path-kind-changed')
-  if (
-    Math.abs(previous.viewportTranslate.x) > 0.002 ||
-    Math.abs(previous.viewportTranslate.y) > 0.002 ||
-    Math.abs(next.viewportTranslate.x) > 0.002 ||
-    Math.abs(next.viewportTranslate.y) > 0.002
-  ) {
+  for (const { viewportTranslate, viewportScale } of [previous, next]) {
+    if (
+      Math.abs(viewportTranslate.x) <= 0.002 &&
+      Math.abs(viewportTranslate.y) <= 0.002 &&
+      Math.abs((viewportScale?.x ?? 1) - 1) <= 1e-6 &&
+      Math.abs((viewportScale?.y ?? 1) - 1) <= 1e-6
+    )
+      continue
     return invalid('transient-viewport')
   }
   if (!sameBounds(previous.chart, next.chart)) {

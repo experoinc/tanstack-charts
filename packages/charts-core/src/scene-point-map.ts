@@ -1,9 +1,20 @@
+import { affineStrategy } from './affine-key-internal'
 import type { ChartPoint, ChartScene, SceneNode } from './types'
+
+export function viewportKernel(scene: ChartScene) {
+  for (const scale of Object.values(scene.scales)) {
+    const kernel = scale.viewport?.[affineStrategy]
+    if (kernel) return kernel
+  }
+}
 
 export function viewportTranslationChanged(
   previous: ChartScene,
   next: ChartScene,
 ) {
+  if (previous === next) return false
+  const kernel = viewportKernel(next) ?? viewportKernel(previous)
+  if (kernel) return kernel.changed(previous, next)
   return (['x', 'y'] as const).some(
     (axis) =>
       (previous.scales[axis]?.viewport?.translate ?? 0) !==

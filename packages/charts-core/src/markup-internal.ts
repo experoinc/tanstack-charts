@@ -2,6 +2,9 @@ export function number(value: number): string {
   return String(Math.round(value * 100) / 100)
 }
 
+/** Lifted vertices and matrices need round-trip precision before float32 conversion. */
+export const scaleNumber = String
+
 const entities: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',

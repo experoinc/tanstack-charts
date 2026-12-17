@@ -1,3 +1,4 @@
+import { retainedElements } from './svg-render-context-internal'
 import type { ChartAnimationOptions } from './types'
 
 interface AttributeTween {
@@ -89,6 +90,7 @@ function reconcileElement(
   tweens: AttributeTween[] | undefined,
 ) {
   syncAttributes(current, next, tweens)
+  if (!next.firstChild && retainedElements.delete(current)) return
 
   if (!next.firstElementChild && !current.firstElementChild) {
     if (current.textContent !== next.textContent) {
@@ -280,6 +282,7 @@ function interpolateAttribute(
     return undefined
   }
 
+  const format = path || next.startsWith('matrix(') ? String : formatNumber
   const template = nextNumbers.skeleton
   return (progress) => {
     let index = 0
@@ -287,7 +290,7 @@ function interpolateAttribute(
       const start = previousNumbers.values[index]
       const end = nextNumbers.values[index]
       index += 1
-      return formatNumber(
+      return format(
         placeholder === '!' ? end : start + (end - start) * progress,
       )
     })

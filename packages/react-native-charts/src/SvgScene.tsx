@@ -14,7 +14,12 @@ import {
   Svg,
   Text,
 } from 'react-native-svg'
-import type { CommonPathProps, Linejoin, SvgProps } from 'react-native-svg'
+import type {
+  ColumnMajorTransformMatrix,
+  CommonPathProps,
+  Linejoin,
+  SvgProps,
+} from 'react-native-svg'
 import type {
   ChartFocusPresentation,
   ChartScene,
@@ -228,18 +233,28 @@ function renderSceneNode(
   paint: (value: string) => ColorValue,
   fontScale: number,
   direction: ChartTextTypography['direction'],
+  scaled = false,
 ): React.ReactNode {
   if (node.kind === 'group' && node.focus) return null
   const style = nativeSceneStyle(node.style, paint)
 
   switch (node.kind) {
     case 'group':
-      return renderGroup(node, idPrefix, paint, style, fontScale, direction)
+      return renderGroup(
+        node,
+        idPrefix,
+        paint,
+        style,
+        fontScale,
+        direction,
+        scaled,
+      )
     case 'rule':
       return (
         <Line
           key={node.key}
           {...style}
+          vectorEffect={scaled ? 'non-scaling-stroke' : undefined}
           x1={node.x1}
           y1={node.y1}
           x2={node.x2}
@@ -336,12 +351,22 @@ function renderGroup(
   style: ReturnType<typeof nativeSceneStyle>,
   fontScale: number,
   direction: ChartTextTypography['direction'],
+  scaled: boolean,
 ) {
   const clipId = node.clip
     ? scopedId(idPrefix, `clip-${stableId(node.key)}`)
     : undefined
-  const transform =
-    node.translateX === undefined && node.translateY === undefined
+  const hasScale = node.scaleX !== undefined || node.scaleY !== undefined
+  const transform: ColumnMajorTransformMatrix | string | undefined = hasScale
+    ? [
+        node.scaleX ?? 1,
+        0,
+        0,
+        node.scaleY ?? 1,
+        node.translateX ?? 0,
+        node.translateY ?? 0,
+      ]
+    : node.translateX === undefined && node.translateY === undefined
       ? undefined
       : `translate(${node.translateX ?? 0} ${node.translateY ?? 0})`
 
@@ -365,7 +390,14 @@ function renderGroup(
         </Defs>
       ) : null}
       {node.children.map((child) =>
-        renderSceneNode(child, idPrefix, paint, fontScale, direction),
+        renderSceneNode(
+          child,
+          idPrefix,
+          paint,
+          fontScale,
+          direction,
+          scaled || hasScale,
+        ),
       )}
     </G>
   )

@@ -1,3 +1,5 @@
+export type { ChartViewportAffineLift } from './coordinates'
+export type { D3CurveOptions } from './d3-shape'
 export type { AreaYOptions } from './area'
 export type { AreaXCurve, AreaXOptions } from './area-x'
 export type { ArrowOptions } from './arrow'
