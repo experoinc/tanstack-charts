@@ -68,6 +68,7 @@ export function rollingWindow<
       indexes,
       options.orderBy,
       options.order,
+      options.collator,
     )
     return ordered.flatMap((index, position) => {
       const windowIndexes = selectedWindow(

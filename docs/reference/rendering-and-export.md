@@ -104,21 +104,24 @@ function renderChartSvg(
 interface RenderChartSvgOptions {
   ariaLabel: string
   ariaDescription?: string
+  ariaRoleDescription?: string
   className?: string
   tabIndex?: number
   idPrefix?: string
 }
 ```
 
-| Option            | Default  | Meaning                                               |
-| ----------------- | -------- | ----------------------------------------------------- |
-| `ariaLabel`       | Required | Accessible SVG name                                   |
-| `ariaDescription` | None     | Escaped SVG `<desc>` content                          |
-| `className`       | None     | Added after the `ts-chart` class                      |
-| `tabIndex`        | `0`      | SVG tab index for direct static rendering             |
-| `idPrefix`        | Empty    | Prefix passed to renderers that generate document IDs |
+| Option                | Default   | Meaning                                                        |
+| --------------------- | --------- | -------------------------------------------------------------- |
+| `ariaLabel`           | Required  | Accessible SVG name                                            |
+| `ariaDescription`     | None      | Escaped SVG `<desc>` content                                   |
+| `ariaRoleDescription` | `'chart'` | Accessible role description; `""` omits `aria-roledescription` |
+| `className`           | None      | Added after the `ts-chart` class                               |
+| `tabIndex`            | `0`       | SVG tab index for direct static rendering                      |
+| `idPrefix`            | Empty     | Prefix passed to renderers that generate document IDs          |
 
-The SVG uses `role="img"`, `aria-roledescription="chart"`, a responsive
+The SVG uses `role="img"`, `aria-roledescription` (defaulting to `"chart"`,
+omitted when `""`), `lang` when `typography.locale` is set, a responsive
 `width="100%"` and `height="100%"`, the scene's dimensions as its `viewBox`,
 and an overflow-visible display style. A nontransparent scene background
 renders as the first rect. All labels escape text and inherit the document

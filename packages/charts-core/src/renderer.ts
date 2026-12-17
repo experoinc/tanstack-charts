@@ -1,5 +1,5 @@
 import { createChartRuntime } from './runtime'
-import { resolveChartHostTabIndex } from './adapter-shared'
+import { chartSurfaceOptions } from './adapter-shared'
 import { createDomTextMeasurer } from './dom-text'
 import { findNearestPoint, viewportInteractionPoints } from './scene'
 import { focusDisabled } from './focus-disabled'
@@ -187,7 +187,7 @@ export function mountChartRenderer<
 
   const render = (refreshText = false, reason: HostRenderReason = 'update') => {
     if (destroyed) return
-    if (refreshText && !options.measureText) domText.refresh()
+    if (refreshText) domText.refresh()
     const previousFocusedPoint = focusedPoint
     const previousCursorPresentation = cursorPresentation
     const previousCursorBinding = renderedCursorBinding
@@ -213,14 +213,7 @@ export function mountChartRenderer<
     renderingSurface = true
     try {
       surface.render(scene, {
-        ariaLabel: options.ariaLabel,
-        ariaDescription: options.ariaDescription,
-        className: options.className,
-        tabIndex: resolveChartHostTabIndex(
-          options.definition,
-          options.tabIndex,
-        ),
-        idPrefix: options.idPrefix,
+        ...chartSurfaceOptions(options),
         animation: hasRendered
           ? resolveAnimation(options.definition.svgAnimation, container, reason)
           : undefined,
@@ -761,40 +754,29 @@ export function mountChartRenderer<
     updateFreeCursorAtPointer(event.clientX, event.clientY)
   }
 
+  const clearTransientFocus = (relatedTarget: EventTarget | null) => {
+    if (
+      view &&
+      relatedTarget instanceof view.Node &&
+      container.contains(relatedTarget)
+    )
+      return
+    pointerPosition = null
+    if (cursorBinding()) cursorSession?.clearOwnedTransient()
+    else updateFocus([])
+    focusOwner = null
+  }
   const clearPointerFocus = ({ relatedTarget }: MouseEvent | PointerEvent) => {
     if (
       options.definition.pointer !== false &&
       focusOwner === 'pointer' &&
-      !interactionIsPinned() &&
-      !(
-        view &&
-        relatedTarget instanceof view.Node &&
-        container.contains(relatedTarget)
-      )
-    ) {
-      pointerPosition = null
-      const binding = cursorBinding()
-      if (binding) cursorSession?.clearOwnedTransient()
-      else updateFocus([])
-      focusOwner = null
-    }
+      !interactionIsPinned()
+    )
+      clearTransientFocus(relatedTarget)
   }
   const clearKeyboardFocus = ({ relatedTarget }: FocusEvent) => {
-    if (
-      focusOwner === 'keyboard' &&
-      !pinnedKey &&
-      !(
-        view &&
-        relatedTarget instanceof view.Node &&
-        container.contains(relatedTarget)
-      )
-    ) {
-      pointerPosition = null
-      const binding = cursorBinding()
-      if (binding) cursorSession?.clearOwnedTransient()
-      else updateFocus([])
-      focusOwner = null
-    }
+    if (focusOwner === 'keyboard' && !pinnedKey)
+      clearTransientFocus(relatedTarget)
   }
 
   const dismissPinnedInteractionOutside = (event: PointerEvent) => {
@@ -1008,34 +990,25 @@ export function mountChartRenderer<
     update(nextOptions) {
       if (destroyed) return
       resolveTooltipInput(nextOptions.definition.tooltip)
-      const fontChanged =
-        nextOptions.measureText === undefined && domText.refresh()
-      const definitionChanged = options.definition !== nextOptions.definition
-      const sizeChanged =
-        options.height !== nextOptions.height ||
-        options.aspectRatio !== nextOptions.aspectRatio ||
-        options.width !== nextOptions.width ||
-        options.initialWidth !== nextOptions.initialWidth
+      const typographyChanged = domText.refresh()
+      const changed = (...keys: (keyof typeof options)[]) =>
+        keys.some((key) => options[key] !== nextOptions[key])
+      const observerChanged = changed('width', 'height', 'aspectRatio')
+      const sizeChanged = observerChanged || changed('initialWidth')
       const layoutChanged =
-        options.idPrefix !== nextOptions.idPrefix ||
-        options.renderer !== nextOptions.renderer ||
-        options.measureText !== nextOptions.measureText ||
-        fontChanged
+        typographyChanged ||
+        changed('idPrefix', 'locale', 'renderer', 'measureText')
       const needsRender =
-        definitionChanged ||
+        layoutChanged ||
         sizeChanged ||
-        options.ariaLabel !== nextOptions.ariaLabel ||
-        options.ariaDescription !== nextOptions.ariaDescription ||
-        options.className !== nextOptions.className ||
-        options.tabIndex !== nextOptions.tabIndex ||
-        options.idPrefix !== nextOptions.idPrefix ||
-        options.renderer !== nextOptions.renderer ||
-        options.measureText !== nextOptions.measureText ||
-        fontChanged
-      const observerChanged =
-        options.width !== nextOptions.width ||
-        options.height !== nextOptions.height ||
-        options.aspectRatio !== nextOptions.aspectRatio
+        changed(
+          'definition',
+          'ariaLabel',
+          'ariaDescription',
+          'ariaRoleDescription',
+          'className',
+          'tabIndex',
+        )
       const pointerDisabled =
         options.definition.pointer !== false &&
         nextOptions.definition.pointer === false &&
@@ -1123,7 +1096,7 @@ export function mountChartRenderer<
       },
       {
         measureText: options.measureText ?? domText.measureText,
-        typography: domText.typography(),
+        typography: domText.typography(options.locale),
       },
     )
   }

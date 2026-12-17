@@ -1,6 +1,8 @@
-import { resolveCrosshairGuide } from './crosshair-resolver'
+import {
+  formatCrosshairScaleValue,
+  resolveCrosshairGuide,
+} from './crosshair-resolver'
 import { createMark } from './mark'
-import { valueKey } from './scales'
 import type {
   CartesianScaleBindings,
   ChartMark,
@@ -123,12 +125,14 @@ export function crosshair<
                 options,
                 theme.foreground,
                 scales[xScale],
+                layout.typography?.locale,
               ),
               y: resolveAxis(
                 options.y,
                 options,
                 theme.foreground,
                 scales[yScale],
+                layout.typography?.locale,
               ),
               marker: resolveMarker(options.marker),
               projectX: projector(scales[xScale]),
@@ -152,12 +156,13 @@ function resolveAxis<TValue extends ChartValue>(
   shared: CrosshairRuleOptions,
   fallbackStroke: string,
   scale: ResolvedScale | undefined,
+  locale: string | undefined,
 ): SceneFocusGuideAxis | undefined {
   if (input === false) return undefined
   const options = typeof input === 'object' ? input : undefined
   return {
     style: resolveRuleStyle(shared, options, fallbackStroke),
-    label: resolveLabel(options?.label, fallbackStroke, scale),
+    label: resolveLabel(options?.label, fallbackStroke, scale, locale),
     band: resolveBand(options?.band, fallbackStroke, scale),
   }
 }
@@ -207,6 +212,7 @@ function resolveLabel<TValue extends ChartValue>(
   input: boolean | CrosshairLabelOptions<TValue> | undefined,
   fallbackFill: string,
   scale: ResolvedScale | undefined,
+  locale: string | undefined,
 ): SceneFocusGuideLabel | undefined {
   if (!input) return undefined
   const options = typeof input === 'object' ? input : undefined
@@ -214,7 +220,7 @@ function resolveLabel<TValue extends ChartValue>(
     format: options?.format
       ? (value) => options.format!(value as TValue)
       : scale
-        ? (value) => formatScaleValue(scale, value)
+        ? (value) => formatCrosshairScaleValue(scale, value, locale)
         : undefined,
     offset: finiteNonnegative(options?.offset, 8),
     fontSize: finiteNonnegative(options?.fontSize, 11),
@@ -237,15 +243,6 @@ function projector(scale: ResolvedScale | undefined) {
         return Number.isFinite(position) ? position : undefined
       }
     : undefined
-}
-
-function formatScaleValue(scale: ResolvedScale, value: ChartValue) {
-  const identity = valueKey(value)
-  const tick = scale.ticks.find(
-    (candidate) => valueKey(candidate.value) === identity,
-  )
-  if (tick) return tick.label
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
 }
 
 function resolveMarker(

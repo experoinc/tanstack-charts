@@ -1,6 +1,22 @@
 export type ChartValue = number | string | Date
 export type ChartKey = string | number
 
+declare const formattedStringBrand: unique symbol
+declare const localeTagBrand: unique symbol
+
+/** Text marked by the application as formatted for display. */
+export type FormattedString = string & {
+  readonly [formattedStringBrand]: true
+}
+
+/**
+ * Branded canonical BCP-47 locale tag (such as `'en-US'`, `'de-DE'`, `'ja-JP'`)
+ * distinct from user-presentable prose (`FormattedString`).
+ */
+export type LocaleTag = string & {
+  readonly [localeTagBrand]: true
+}
+
 export interface ChartCurve {
   line: (points: readonly (readonly [number, number])[]) => string
   area: (
@@ -17,6 +33,7 @@ export interface ChartScaleResolveContext {
   options: ChartPositionScaleOptions<any> | undefined
   tickCount: number
   includeZero: boolean
+  locale?: string
 }
 
 export type ChartContinuousValue = number | Date
@@ -585,6 +602,7 @@ export interface ChartControlContext {
   theme: ChartTheme
   width: number
   height: number
+  locale?: string
 }
 
 export interface ChartControlScene {
@@ -1622,6 +1640,7 @@ export interface ChartScene<
   gradients: readonly ChartGradient[]
   theme: ChartTheme
   direction?: ChartTextTypography['direction']
+  locale?: string
   controls?: readonly ChartHostControl[]
   focusGuides?: readonly SceneFocusGuide[]
 }
@@ -1629,6 +1648,8 @@ export interface ChartScene<
 export interface RenderChartOptions {
   ariaLabel: string
   ariaDescription?: string
+  /** Localized screen-reader role description for the chart surface. Defaults to `'chart'`. */
+  ariaRoleDescription?: string
   className?: string
   tabIndex?: number
   idPrefix?: string
@@ -1688,6 +1709,22 @@ export interface ChartTooltipOptions<
     points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
     context: ChartTooltipContentContext,
   ) => string
+  /** Localized fallback label for the `'group'` tooltip channel. Defaults to `'Group'`. */
+  groupLabel?: string
+  /** Localized fallback string emitted for an invalid `Date` value. Defaults to `'Invalid Date'`. */
+  invalidDateText?: string
+  /** Formats an interval range (`[start, end]`) in the built-in tooltip. Defaults to `` `${start}–${end}` ``. */
+  formatRange?: (range: {
+    readonly start: string
+    readonly end: string
+  }) => string
+  /** Formats a label/value pair in shared-axis titles and tooltip ARIA summaries. Defaults to `` `${label}: ${value}` ``. */
+  formatKeyValue?: (entry: {
+    readonly label: string
+    readonly value: string
+  }) => string
+  /** Formats an `(x, y)` pair in multi-point fallback tooltip rows. Defaults to `` `${x} · ${y}` ``. */
+  formatPair?: (pair: { readonly x: string; readonly y: string }) => string
   sticky?: boolean
   visibility?: 'focus' | 'pinned'
 }

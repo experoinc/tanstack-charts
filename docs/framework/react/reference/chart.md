@@ -65,17 +65,19 @@ override.
 
 ## Accessibility and sizing
 
-| Prop              | Type                  | Default                    | Meaning                                                |
-| ----------------- | --------------------- | -------------------------- | ------------------------------------------------------ |
-| `ariaLabel`       | `string`              | Required                   | Accessible surface name                                |
-| `ariaDescription` | `string`              | None                       | Optional surface description                           |
-| `tabIndex`        | `number`              | `0`                        | Surface tab index while keyboard behavior is enabled   |
-| `height`          | `number`              | `320` without aspect ratio | Fixed CSS and scene height                             |
-| `aspectRatio`     | `number`              | None                       | Positive width-to-height ratio when height is absent   |
-| `width`           | `number`              | Responsive                 | Fixed CSS and scene width                              |
-| `initialWidth`    | `number`              | `640`                      | Initial and server width before responsive measurement |
-| `className`       | `string`              | None                       | Extra class on the outer `ts-chart-host` div           |
-| `style`           | `React.CSSProperties` | None                       | Outer host styles, applied after adapter sizing styles |
+| Prop                  | Type                  | Default                    | Meaning                                                        |
+| --------------------- | --------------------- | -------------------------- | -------------------------------------------------------------- |
+| `ariaLabel`           | `string`              | Required                   | Accessible surface name                                        |
+| `ariaDescription`     | `string`              | None                       | Optional surface description                                   |
+| `ariaRoleDescription` | `string`              | `'chart'`                  | Accessible role description; `""` omits `aria-roledescription` |
+| `locale`              | `string`              | Nearest `[lang]`           | Optional BCP-47 locale for `lang` and default formatters       |
+| `tabIndex`            | `number`              | `0`                        | Surface tab index while keyboard behavior is enabled           |
+| `height`              | `number`              | `320` without aspect ratio | Fixed CSS and scene height                                     |
+| `aspectRatio`         | `number`              | None                       | Positive width-to-height ratio when height is absent           |
+| `width`               | `number`              | Responsive                 | Fixed CSS and scene width                                      |
+| `initialWidth`        | `number`              | `640`                      | Initial and server width before responsive measurement         |
+| `className`           | `string`              | None                       | Extra class on the outer `ts-chart-host` div                   |
+| `style`               | `React.CSSProperties` | None                       | Outer host styles, applied after adapter sizing styles         |
 
 See [Sizing and layout](../adapter.md#sizing-and-layout).
 

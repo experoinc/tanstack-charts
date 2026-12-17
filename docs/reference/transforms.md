@@ -134,9 +134,21 @@ contain only contributors.
 
 ## Ordering and flat rows
 
-`rollingWindow` and `cumulative` accept `orderBy` and ascending or descending `order`.
-Input order is used when `orderBy` is omitted. `rank` orders by its `value` and
-supports competition, dense, and ordinal ties.
+`rollingWindow`, `cumulative`, `waterfall`, and `pie` accept `orderBy`,
+ascending or descending `order`, and an optional string `collator` comparator
+(such as `Intl.Collator['compare']` or `createCollator` from
+`@tanstack/charts/format`) for locale-aware string ordering. Input order is
+used when `orderBy` is omitted. Without a collator, dates become timestamps and JavaScript's `<` and `>`
+operators compare values, including mixed numbers and strings.
+
+With a collator, ascending order compares numbers and valid
+dates together by numeric value (milliseconds since the epoch for dates),
+then strings by the supplied comparator, then
+`NaN` and invalid dates. Descending order reverses these ranks and comparisons.
+Ties retain input order, including when a comparator returns `NaN`.
+
+`rank` orders by its `value` and supports
+competition, dense, and ordinal ties.
 
 One-to-one transforms spread the input row and add named outputs:
 

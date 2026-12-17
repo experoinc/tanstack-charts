@@ -649,6 +649,19 @@ export function Chart<const TDefinition extends ChartDefinition<any, any, any>>(
     [cursorPresentation, focus, presentedScene, resolvedPointer],
   )
 
+  const tooltipSummary = React.useMemo(
+    () =>
+      scene && focusedPoints.length
+        ? tooltipInput?.describeFocus?.(
+            focusedPoints,
+            scene,
+            interactionPinned,
+            tooltipOptions,
+          )
+        : undefined,
+    [tooltipInput, scene, focusedPoints, interactionPinned, tooltipOptions],
+  )
+
   return (
     <View
       accessible
@@ -666,7 +679,13 @@ export function Chart<const TDefinition extends ChartDefinition<any, any, any>>(
       accessibilityLabel={accessibilityLabel}
       accessibilityRole={keyboardInteractive ? 'adjustable' : 'image'}
       accessibilityValue={
-        focusedPoint ? { text: describePoint(focusedPoint) } : undefined
+        focusedPoint
+          ? {
+              text:
+                tooltipSummary?.accessibilityLabel ??
+                describePoint(focusedPoint),
+            }
+          : undefined
       }
       focusable={keyboardInteractive}
       onAccessibilityAction={handleAccessibilityAction}
@@ -716,6 +735,7 @@ export function Chart<const TDefinition extends ChartDefinition<any, any, any>>(
               scene={scene}
               width={layout?.width ?? scene.width}
               height={layout?.height ?? scene.height}
+              summary={tooltipSummary}
               points={focusedPoints}
               pointer={resolvedPointer}
               focusSource={resolvedFocusSource}
@@ -813,6 +833,7 @@ function resolveNativeTooltipInput<
   input: false | ChartTooltipInput<TDatum, TXValue, TYValue> | undefined,
 ): {
   component: NativeChartTooltipComponent
+  describeFocus: NativeChartTooltipExtension['describeFocus']
   options?: ChartTooltipOptions<TDatum, TXValue, TYValue>
 } | null {
   if (!input) return null
@@ -829,6 +850,7 @@ function resolveNativeTooltipInput<
   }
   return {
     component: extension.create(),
+    describeFocus: extension.describeFocus,
     options: 'create' in input ? undefined : input,
   }
 }

@@ -57,6 +57,7 @@ const rendererBoundaryModules = {
   ],
 }
 const retainedInputGroups = {
+  domLang: [/(?:^|\/)packages\/charts-core\/src\/dom-lang\.ts$/u],
   crosshairRuntime: [
     /(?:^|\/)packages\/charts-core\/src\/crosshair(?:-resolver)?\.ts$/u,
   ],
@@ -274,7 +275,7 @@ const retainedInputGroups = {
   ],
   nativeTooltip: [
     /(?:^|\/)packages\/charts-core\/src\/tooltip-(?:model|placement)\.ts$/u,
-    /(?:^|\/)packages\/react-native-charts\/src\/Tooltip\.tsx$/u,
+    /(?:^|\/)packages\/react-native-charts\/src\/(?:Tooltip\.tsx|tooltip-summary\.ts)$/u,
     /(?:^|\/)packages\/react-native-charts\/src\/tooltip-entry\.ts$/u,
   ],
   d3Array: [/(?:^|\/)node_modules\/d3-array\//u],
@@ -359,6 +360,21 @@ const nativeExternals = [
   'react-native-svg/*',
 ]
 const entries = [
+  budgeted(
+    'Formatting utilities',
+    'benchmarks/entries/charts-format.ts',
+    389 / 1024,
+    {
+      rendererBoundary: 'neutral',
+      inputBoundary: {
+        forbid: [
+          'coreTooltipRuntime',
+          'markInfrastructure',
+          'platformRendererRuntime',
+        ],
+      },
+    },
+  ),
   budgeted(
     'Granular data transform suite',
     'benchmarks/entries/charts-transform-suite.ts',
@@ -1383,6 +1399,7 @@ const entries = [
         ],
         addedFrom: 'TanStack DOM host',
         allowAdded: [
+          'domLang',
           'interactionSignal',
           'interactiveLegend',
           'markSceneFilter',
@@ -1505,6 +1522,7 @@ const entries = [
         ],
         addedFrom: 'TanStack DOM host',
         allowAdded: [
+          'domLang',
           'interactionSignal',
           'interactionHandle',
           'interactionAxis',
@@ -1540,6 +1558,7 @@ const entries = [
         ],
         addedFrom: 'TanStack DOM host',
         allowAdded: [
+          'domLang',
           'interactionSignal',
           'interactionBrush',
           'interactionAxis',
@@ -1579,6 +1598,7 @@ const entries = [
         ],
         addedFrom: 'TanStack DOM host',
         allowAdded: [
+          'domLang',
           'interactionSignal',
           'interactionZoom',
           'interactionAxis',
@@ -1866,7 +1886,7 @@ const entries = [
           'd3Runtime',
         ],
         addedFrom: 'React compact-scale line consumer',
-        allowAdded: ['coreTooltipRuntime'],
+        allowAdded: ['coreTooltipRuntime', 'domLang'],
       },
     },
   ),

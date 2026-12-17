@@ -25,6 +25,8 @@ export interface ChartCommonProps<
 > {
   ariaLabel: string
   ariaDescription?: string
+  ariaRoleDescription?: string
+  locale?: string
   height?: number
   aspectRatio?: number
   width?: number

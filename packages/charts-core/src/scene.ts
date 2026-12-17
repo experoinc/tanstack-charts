@@ -10,6 +10,7 @@ import { nearestScenePoint } from './nearest'
 import { setMappedFocusCoordinate } from './focus-coordinate-internal'
 import { readMaterializedPositionChannel } from './materialized-channel-internal'
 import { mapScenePointReferences } from './scene-point-map'
+import { formatDefaultChartValue } from './format-internal'
 import { chartSceneSource } from './scene-source'
 import { markDefaultFocusLayer } from './default-focus-internal'
 import type {
@@ -303,9 +304,13 @@ function createChartSceneWithScaleResolver<
 ): ChartScene<TDatum, TXValue, TYValue> {
   const width = finiteSize(size.width)
   const height = finiteSize(size.height)
+  const locale = layout.typography?.locale?.trim() || undefined
+  if (locale) Intl.getCanonicalLocales(locale)
+  const typography = layout.typography && { ...layout.typography, locale }
   const layoutOptions: ChartLayoutOptions = {
     ...layout,
-    measureText: withChartTextTypography(layout.measureText, layout.typography),
+    typography,
+    measureText: withChartTextTypography(layout.measureText, typography),
   }
   const platformTheme: ChartTheme = {
     ...defaultChartTheme,
@@ -508,6 +513,7 @@ function createChartSceneWithScaleResolver<
       theme,
       width,
       height,
+      ...(locale ? { locale } : {}),
     })
     if (resolved.nodes) nodes.push(...resolved.nodes)
     if (resolved.controls) controls.push(...resolved.controls)
@@ -584,9 +590,10 @@ function createChartSceneWithScaleResolver<
     colors,
     gradients: definition.gradients ?? [],
     theme,
-    ...(layoutOptions.typography?.direction === undefined
+    ...(typography?.direction === undefined
       ? {}
-      : { direction: layoutOptions.typography.direction }),
+      : { direction: typography.direction }),
+    ...(locale ? { locale } : {}),
     ...(controls.length ? { controls } : {}),
     ...(focusGuides.length ? { focusGuides } : {}),
     [chartSceneSource]: [definition, initialized],
@@ -1059,6 +1066,7 @@ function resolveSceneLayout(
               options,
               tickCount,
               includeZero: channels.includeZero,
+              locale: layout.typography?.locale,
             })
       scales[id] = scale
       resolvedScales.push({ ...scaleDefinition, scale })
@@ -1119,6 +1127,7 @@ function resolveSceneLayout(
       width,
       layout.measureText,
       layout.typography?.direction === 'rtl',
+      layout.typography?.locale,
     )
     if (gridScales.length) {
       includeGuideStrokeMargins(
@@ -1399,76 +1408,153 @@ function createAxes(
   width: number,
   measureText?: ChartTextMeasurer,
   rightToLeft = false,
+  locale?: string,
 ): ResolvedAxes {
   const children: SceneNode[] = []
   const inset = guides.length ? automaticGuideInset : 0
   const margin = uniformMargin(inset)
-  const offsets: Record<ChartAxisSide, number> = {
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  }
-  const guideCounts: Record<ChartAxisSide, number> = {
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  }
+  const offsets = uniformMargin(0)
   const chartRight = chart.x + chart.width
   const chartBottom = chart.y + chart.height
 
   for (const guide of guides) {
+    const { side } = guide
     const presentation = axisPresentation(guide.options)
-    const lineHalfWidth = guideLineHalfWidth(presentation?.line)
-    const offset =
-      offsets[guide.side] + (guideCounts[guide.side] > 0 ? lineHalfWidth : 0)
-    margin[guide.side] = Math.max(
-      margin[guide.side],
-      offset + automaticGuideInset,
-    )
-    const axisPosition =
-      guide.side === 'top'
-        ? chart.y - offset
-        : guide.side === 'right'
-          ? chartRight + offset
-          : guide.side === 'bottom'
-            ? chartBottom + offset
-            : chart.x - offset
-    let outward = axisPosition
+    const horizontal = guide.channel === 'x'
+    const positive = side === 'bottom' || side === 'right'
+    const direction = positive ? 1 : -1
+    const halfWidth = guideLineHalfWidth(presentation?.line)
+    const offset = offsets[side] ? offsets[side] + halfWidth : 0
+    margin[side] = Math.max(margin[side], offset + automaticGuideInset)
+    const edge = horizontal
+      ? positive
+        ? chartBottom
+        : chart.y
+      : positive
+        ? chartRight
+        : chart.x
+    const position = edge + direction * offset
+    let tickOuter = position
+    const includeCoordinate = (coordinate: number) => {
+      tickOuter = positive
+        ? Math.max(tickOuter, coordinate)
+        : Math.min(tickOuter, coordinate)
+    }
     const includeOutward = (bounds: ChartBounds) => {
       includeBoundsMargin(margin, chart, bounds)
-      if (guide.side === 'top') outward = Math.min(outward, bounds.y)
-      else if (guide.side === 'right') {
-        outward = Math.max(outward, bounds.x + bounds.width)
-      } else if (guide.side === 'bottom') {
-        outward = Math.max(outward, bounds.y + bounds.height)
-      } else outward = Math.min(outward, bounds.x)
+      includeCoordinate(
+        horizontal
+          ? positive
+            ? bounds.y + bounds.height
+            : bounds.y
+          : positive
+            ? bounds.x + bounds.width
+            : bounds.x,
+      )
     }
-    const includeCoordinate = (coordinate: number) => {
-      if (guide.side === 'top' || guide.side === 'left') {
-        outward = Math.min(outward, coordinate)
-      } else {
-        outward = Math.max(outward, coordinate)
+    if (presentation?.line !== false) {
+      children.push({
+        kind: 'rule',
+        key: `${guide.id}-axis`,
+        x1: horizontal ? chart.x : position,
+        x2: horizontal ? chartRight : position,
+        y1: horizontal ? position : chart.y,
+        y2: horizontal ? position : chartBottom,
+        style: axisStyle(presentation?.line),
+      })
+    }
+    const ticks = presentation?.ticks
+    const tickLine = ticks && ticks.line
+    const tickSize =
+      ticks === false || tickLine === false ? 0 : finiteMargin(ticks?.size ?? 4)
+    const tickPadding = ticks === false ? 0 : finiteMargin(ticks?.padding ?? 4)
+    const tickLabels = tickLabelPresentation(presentation)
+    const candidates =
+      tickLabels === false
+        ? []
+        : createTickLabelCandidates(
+            guide,
+            withKeptTicks(guide.scale, guide.options, tickLabels, locale),
+            position,
+            tickSize,
+            tickPadding,
+            tickLabels,
+            width,
+            theme,
+            measureText,
+            rightToLeft,
+          )
+    const visibleLabels =
+      tickLabels === false
+        ? []
+        : thinTickLabels(
+            candidates,
+            tickLabels,
+            horizontal && guide.scale.type === 'band',
+          )
+    if (tickSize > 0 && guide.scale.ticks.length) {
+      const tickEnd = position + direction * tickSize
+      includeCoordinate(tickEnd)
+      for (const tick of guide.scale.ticks) {
+        children.push({
+          kind: 'rule',
+          key: `${guide.id}-tick-rule:${valueKey(tick.value)}`,
+          x1: horizontal ? tick.position : position,
+          x2: horizontal ? tick.position : tickEnd,
+          y1: horizontal ? position : tick.position,
+          y2: horizontal ? tickEnd : tick.position,
+          style: axisStyle(tickLine),
+        })
       }
     }
-
-    if (guide.channel === 'x') {
-      renderXAxis(guide, axisPosition, includeOutward, includeCoordinate)
-    } else {
-      renderYAxis(guide, axisPosition, includeOutward, includeCoordinate)
+    for (const candidate of visibleLabels) {
+      includeOutward(candidate.bounds)
+      children.push(candidate.label)
     }
 
-    const distance =
-      guide.side === 'top'
-        ? chart.y - outward
-        : guide.side === 'right'
-          ? outward - chartRight
-          : guide.side === 'bottom'
-            ? outward - chartBottom
-            : chart.x - outward
-    offsets[guide.side] = Math.max(offset, distance) + 8
-    guideCounts[guide.side] += 1
+    const axisLabel = presentation?.label
+    const labelOptions =
+      typeof axisLabel === 'string' ? { text: axisLabel } : axisLabel
+    if (labelOptions?.text) {
+      const labelOffset = labelOptions.offset ?? 'auto'
+      const explicitOffset = labelOffset !== 'auto'
+      const label: SceneLabel = {
+        kind: 'label',
+        key: `${guide.id}-label`,
+        x: horizontal ? chart.x + chart.width / 2 : 0,
+        y: horizontal ? 0 : chart.y + chart.height / 2,
+        text: labelOptions.text,
+        anchor: 'middle',
+        baseline: horizontal
+          ? positive && !explicitOffset
+            ? 'hanging'
+            : 'auto'
+          : 'middle',
+        ...(horizontal ? {} : { rotate: positive ? 90 : -90 }),
+        fontSize:
+          labelOptions.fontSize ?? (horizontal && width < 360 ? 10 : 11),
+        fontWeight: labelOptions.fontWeight ?? 600,
+        style: {
+          fill: labelOptions.fill ?? theme.foreground,
+          ...(labelOptions.opacity === undefined
+            ? { fillOpacity: 0.76 }
+            : { opacity: labelOptions.opacity }),
+        },
+      }
+      const coordinate = explicitOffset
+        ? position + direction * finiteMargin(labelOffset)
+        : tickOuter + direction * 8
+      if (horizontal) label.y = coordinate
+      else if (explicitOffset) label.x = coordinate
+      else {
+        const bounds = measureSceneLabelBounds({ ...label, y: 0 }, measureText)
+        label.x = coordinate - (positive ? bounds.x : bounds.x + bounds.width)
+      }
+      includeOutward(measureSceneLabelBounds(label, measureText))
+      children.push(label)
+    }
+    includeCoordinate(position + direction * halfWidth)
+    offsets[side] = Math.max(offset, direction * (tickOuter - edge)) + 8
   }
 
   const axes: SceneGroup = {
@@ -1480,233 +1566,6 @@ function createAxes(
   }
   includeGuideStrokeMargins(margin, axes, chart)
   return { axes, margin }
-
-  function renderXAxis(
-    guide: ResolvedPositionScale,
-    axisY: number,
-    includeOutward: (bounds: ChartBounds) => void,
-    includeCoordinate: (coordinate: number) => void,
-  ) {
-    const presentation = axisPresentation(guide.options)
-    const bottom = guide.side === 'bottom'
-    const direction = bottom ? 1 : -1
-    if (presentation?.line !== false) {
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-axis`,
-        x1: chart.x,
-        x2: chartRight,
-        y1: axisY,
-        y2: axisY,
-        style: axisStyle(presentation?.line),
-      })
-      includeCoordinate(
-        axisY + direction * guideLineHalfWidth(presentation?.line),
-      )
-    }
-    const ticks = presentation?.ticks === false ? [] : guide.scale.ticks
-    const tickLine = presentation?.ticks && presentation.ticks.line
-    const tickSize = finiteMargin(
-      presentation?.ticks === false || tickLine === false
-        ? 0
-        : (presentation?.ticks?.size ?? 4),
-    )
-    const tickPadding = finiteMargin(
-      presentation?.ticks === false ? 0 : (presentation?.ticks?.padding ?? 4),
-    )
-    const tickLabels = tickLabelPresentation(presentation)
-    const candidates =
-      tickLabels === false
-        ? []
-        : createTickLabelCandidates(
-            guide,
-            withKeptTicks(guide.scale, guide.options, tickLabels),
-            axisY,
-            tickSize,
-            tickPadding,
-            tickLabels,
-            width,
-            theme,
-            measureText,
-            rightToLeft,
-          )
-    const visibleLabels =
-      tickLabels === false
-        ? []
-        : thinTickLabels(candidates, tickLabels, guide.scale.type === 'band')
-    let tickOuter = axisY
-
-    for (const tick of ticks) {
-      if (tickSize <= 0) continue
-      const tickEnd = axisY + direction * tickSize
-      includeCoordinate(tickEnd)
-      tickOuter = bottom
-        ? Math.max(tickOuter, tickEnd)
-        : Math.min(tickOuter, tickEnd)
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-tick-rule:${valueKey(tick.value)}`,
-        x1: tick.position,
-        x2: tick.position,
-        y1: axisY,
-        y2: tickEnd,
-        style: axisStyle(tickLine),
-      })
-    }
-    for (const candidate of visibleLabels) {
-      includeOutward(candidate.bounds)
-      tickOuter = bottom
-        ? Math.max(tickOuter, candidate.bounds.y + candidate.bounds.height)
-        : Math.min(tickOuter, candidate.bounds.y)
-      children.push(candidate.label)
-    }
-
-    const axisLabel = presentation?.label
-    const labelText =
-      typeof axisLabel === 'string' ? axisLabel : axisLabel?.text
-    if (!labelText) return
-    const labelOptions = typeof axisLabel === 'object' ? axisLabel : undefined
-    const labelOffset = labelOptions?.offset ?? 'auto'
-    const explicitOffset = labelOffset !== 'auto'
-    const label: SceneLabel = {
-      kind: 'label',
-      key: `${guide.id}-label`,
-      x: chart.x + chart.width / 2,
-      y: explicitOffset
-        ? axisY + direction * Math.max(0, finiteMargin(labelOffset))
-        : tickOuter + direction * 8,
-      text: labelText,
-      anchor: 'middle',
-      baseline: bottom && !explicitOffset ? 'hanging' : 'auto',
-      fontSize: labelOptions?.fontSize ?? (width < 360 ? 10 : 11),
-      fontWeight: labelOptions?.fontWeight ?? 600,
-      style: {
-        fill: labelOptions?.fill ?? theme.foreground,
-        ...(labelOptions?.opacity === undefined
-          ? { fillOpacity: 0.76 }
-          : { opacity: labelOptions.opacity }),
-      },
-    }
-    includeOutward(measureSceneLabelBounds(label, measureText))
-    children.push(label)
-  }
-
-  function renderYAxis(
-    guide: ResolvedPositionScale,
-    axisX: number,
-    includeOutward: (bounds: ChartBounds) => void,
-    includeCoordinate: (coordinate: number) => void,
-  ) {
-    const presentation = axisPresentation(guide.options)
-    const right = guide.side === 'right'
-    const direction = right ? 1 : -1
-    if (presentation?.line !== false) {
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-axis`,
-        x1: axisX,
-        x2: axisX,
-        y1: chart.y,
-        y2: chartBottom,
-        style: axisStyle(presentation?.line),
-      })
-      includeCoordinate(
-        axisX + direction * guideLineHalfWidth(presentation?.line),
-      )
-    }
-    const ticks = presentation?.ticks === false ? [] : guide.scale.ticks
-    const tickLine = presentation?.ticks && presentation.ticks.line
-    const tickSize = finiteMargin(
-      presentation?.ticks === false || tickLine === false
-        ? 0
-        : (presentation?.ticks?.size ?? 4),
-    )
-    const tickPadding = finiteMargin(
-      presentation?.ticks === false ? 0 : (presentation?.ticks?.padding ?? 4),
-    )
-    const tickLabels = tickLabelPresentation(presentation)
-    const candidates =
-      tickLabels === false
-        ? []
-        : createTickLabelCandidates(
-            guide,
-            withKeptTicks(guide.scale, guide.options, tickLabels),
-            axisX,
-            tickSize,
-            tickPadding,
-            tickLabels,
-            width,
-            theme,
-            measureText,
-            rightToLeft,
-          )
-    const visibleLabels =
-      tickLabels === false ? [] : thinTickLabels(candidates, tickLabels, false)
-    let tickOuter = axisX
-
-    for (const tick of ticks) {
-      if (tickSize <= 0) continue
-      const tickEnd = axisX + direction * tickSize
-      includeCoordinate(tickEnd)
-      tickOuter = right
-        ? Math.max(tickOuter, tickEnd)
-        : Math.min(tickOuter, tickEnd)
-      children.push({
-        kind: 'rule',
-        key: `${guide.id}-tick-rule:${valueKey(tick.value)}`,
-        x1: axisX,
-        x2: tickEnd,
-        y1: tick.position,
-        y2: tick.position,
-        style: axisStyle(tickLine),
-      })
-    }
-    for (const candidate of visibleLabels) {
-      includeOutward(candidate.bounds)
-      tickOuter = right
-        ? Math.max(tickOuter, candidate.bounds.x + candidate.bounds.width)
-        : Math.min(tickOuter, candidate.bounds.x)
-      children.push(candidate.label)
-    }
-
-    const axisLabel = presentation?.label
-    const labelText =
-      typeof axisLabel === 'string' ? axisLabel : axisLabel?.text
-    if (!labelText) return
-    const labelOptions = typeof axisLabel === 'object' ? axisLabel : undefined
-    const label: SceneLabel = {
-      kind: 'label',
-      key: `${guide.id}-label`,
-      x: axisX,
-      y: chart.y + chart.height / 2,
-      text: labelText,
-      anchor: 'middle',
-      baseline: 'middle',
-      rotate: right ? 90 : -90,
-      fontSize: labelOptions?.fontSize ?? 11,
-      fontWeight: labelOptions?.fontWeight ?? 600,
-      style: {
-        fill: labelOptions?.fill ?? theme.foreground,
-        ...(labelOptions?.opacity === undefined
-          ? { fillOpacity: 0.76 }
-          : { opacity: labelOptions.opacity }),
-      },
-    }
-    const labelOffset = labelOptions?.offset ?? 'auto'
-    if (labelOffset !== 'auto') {
-      label.x = axisX + direction * Math.max(0, finiteMargin(labelOffset))
-    } else {
-      const localBounds = measureSceneLabelBounds(
-        { ...label, x: 0, y: 0 },
-        measureText,
-      )
-      label.x = right
-        ? tickOuter + 8 - localBounds.x
-        : tickOuter - 8 - (localBounds.x + localBounds.width)
-    }
-    includeOutward(measureSceneLabelBounds(label, measureText))
-    children.push(label)
-  }
 
   function axisStyle(line?: boolean | ChartGuideLineStyle): SceneStyle {
     return {
@@ -1753,10 +1612,7 @@ function resolveTickCount(
   maximum: number,
 ): number {
   const ticks = axis?.axis === false ? undefined : axis?.axis?.ticks
-  if (ticks === false) {
-    return Math.max(2, Math.min(maximum, Math.floor(length / defaultSpacing)))
-  }
-  const configured = ticks ?? {}
+  const configured = ticks || {}
   const policies = [
     configured.count !== undefined,
     configured.spacing !== undefined,
@@ -1803,6 +1659,7 @@ function withKeptTicks(
   scale: ChartScene['scales'][string],
   axis: ChartPositionScaleOptions | null | undefined,
   labels: ChartAxisTickLabelOptions,
+  locale?: string,
 ): readonly (ChartTick & { hard?: boolean })[] {
   const thin = typeof labels.thin === 'object' ? labels.thin : undefined
   const keep = thin?.keep ?? []
@@ -1822,7 +1679,7 @@ function withKeptTicks(
     ticks.push({
       value,
       position,
-      label: formatter?.(value) ?? formatAxisValue(value),
+      label: formatter?.(value) ?? formatDefaultChartValue(value, locale),
       hard: true,
     })
   }
@@ -1865,16 +1722,13 @@ function createTickLabelCandidates(
     const dy = resolveTickLabelValue(options.dy, context) ?? 0
     // Automatic anchors preserve a physical placement outside the plot.
     // Authored anchors remain logical SVG start/end values.
-    const automaticAnchor: NonNullable<SceneLabel['anchor']> =
-      guide.channel === 'y'
-        ? positiveSide
-          ? physicalTextAnchor('left', rightToLeft ? 'rtl' : 'ltr')
-          : physicalTextAnchor('right', rightToLeft ? 'rtl' : 'ltr')
-        : (rotate ?? 0) < 0
-          ? physicalTextAnchor('right', rightToLeft ? 'rtl' : 'ltr')
-          : (rotate ?? 0) > 0
-            ? physicalTextAnchor('left', rightToLeft ? 'rtl' : 'ltr')
-            : 'middle'
+    const alignment = guide.channel === 'y' ? direction : (rotate ?? 0)
+    const automaticAnchor = alignment
+      ? physicalTextAnchor(
+          alignment > 0 ? 'left' : 'right',
+          rightToLeft ? 'rtl' : 'ltr',
+        )
+      : 'middle'
     const anchor =
       resolveTickLabelValue(options.anchor, context) ?? automaticAnchor
     const isX = guide.channel === 'x'
@@ -1986,10 +1840,6 @@ function boundsCollide(left: ChartBounds, right: ChartBounds, gap: number) {
     left.y + left.height + gap <= right.y ||
     right.y + right.height + gap <= left.y
   )
-}
-
-function formatAxisValue(value: ChartValue): string {
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
 }
 
 function finiteSize(value: number): number {

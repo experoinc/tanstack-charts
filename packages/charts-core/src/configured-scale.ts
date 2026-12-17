@@ -1,3 +1,4 @@
+import { formatDefaultChartValue } from './format-internal'
 import type {
   ChartContinuousValue,
   ChartContinuousDomain,
@@ -67,7 +68,7 @@ export function resolveConfiguredScale<TValue extends ChartValue>(
       label:
         configuredTicks?.format?.(value) ??
         tickFormat?.(value) ??
-        formatValue(value),
+        formatDefaultChartValue(value, context.locale),
     })),
     bandwidth,
     ...(viewport
@@ -263,8 +264,4 @@ function invalidViewportDomain(id: string): never {
   throw new TypeError(
     `Chart viewport "${id}" domain must contain two distinct finite numbers or Dates`,
   )
-}
-
-function formatValue(value: ChartValue): string {
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
 }

@@ -1,3 +1,5 @@
+import { syncChartLang } from './dom-lang'
+import { formatDefaultChartValue } from './format-internal'
 import { createInteractionAxis } from './interaction-axis-internal'
 import type { InteractionAxis } from './interaction-axis-internal'
 import { cloneInteractionValue } from './interaction-range-internal'
@@ -163,7 +165,9 @@ export function handleX<
         handleStyle,
         hitSize,
         ariaLabel: options.ariaLabel ?? 'Horizontal value',
-        format: options.format ?? defaultFormat,
+        format:
+          options.format ??
+          ((value: TXValue) => formatDefaultChartValue(value, context.locale)),
         keyboard: options.keyboard !== false,
         change(next, reason) {
           options.value.onChange(cloneInteractionValue(next), {
@@ -338,6 +342,7 @@ function createHandleXControl({
       )
       control = next
       scene = nextScene
+      syncChartLang(root, nextScene.locale)
       if (activePointer !== undefined && !preserveGesture) finishGesture(true)
 
       root.dataset.chartHandleRoot = next.id
@@ -668,10 +673,6 @@ function cloneChange<TValue extends ChartValue>(
     value: cloneInteractionValue(change.value),
     origin: cloneInteractionValue(change.origin),
   }
-}
-
-function defaultFormat(value: ChartValue) {
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
 }
 
 function finitePositive(value: number, name: string) {

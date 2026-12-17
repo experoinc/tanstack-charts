@@ -1,5 +1,7 @@
+import { syncChartLang } from './dom-lang'
 import { brushX as createD3BrushX } from 'd3-brush'
 import { select } from 'd3-selection'
+import { formatDefaultChartValue } from './format-internal'
 import { createInteractionAxis } from './interaction-axis-internal'
 import type { InteractionAxis } from './interaction-axis-internal'
 import {
@@ -150,7 +152,9 @@ export function brushX<TValue extends ChartValue>(
         ...options.handleStyle,
       }
       const fallbackKey = `behavior:${id}:fallback`
-      const format = options.format ?? defaultFormat
+      const format =
+        options.format ??
+        ((value: TValue) => formatDefaultChartValue(value, context.locale))
       const control: BrushXControl<TValue> = {
         kind: 'brush-x',
         key: id,
@@ -290,6 +294,7 @@ function createBrushXControl({
       const next = asBrushXControl(nextControl)
       control = next
       scene = nextScene
+      syncChartLang(root, nextScene.locale)
       root.dataset.chartBrush = next.id
       root.setAttribute('aria-label', next.ariaLabel)
       root.setAttribute('viewBox', `0 0 ${next.width} ${next.height}`)
@@ -783,10 +788,6 @@ function cloneChange<TValue extends ChartValue>(
     value: cloneRange(change.value),
     origin: cloneRange(change.origin),
   }
-}
-
-function defaultFormat(value: ChartValue) {
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
 }
 
 function finitePositive(value: number, name: string) {

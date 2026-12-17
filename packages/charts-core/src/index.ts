@@ -487,6 +487,8 @@ export type {
   SceneRule,
   SceneStyle,
   StaticChartDefinition,
+  FormattedString,
+  LocaleTag,
 } from './universal-types'
 export { areaX } from './area-x'
 export type { AreaXCurve, AreaXOptions } from './area-x'

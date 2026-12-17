@@ -1,3 +1,4 @@
+import { syncChartLang } from './dom-lang'
 import {
   layoutCategoricalLegendItems,
   resolveCategoricalLegendItems,
@@ -150,14 +151,10 @@ export function interactiveColorLegend<TValue extends ChartKey>(
         emptyLabel: options.emptyLabel ?? 'No series shown',
         toggle(value) {
           const toggledKey = valueKey(value)
+          const visible = !isVisible(value)
           const nextVisible = context.colors.domain.filter((candidate) =>
-            valueKey(candidate) === toggledKey
-              ? !selectedKeys.has(toggledKey)
-              : selectedKeys.has(valueKey(candidate)),
+            valueKey(candidate) === toggledKey ? visible : isVisible(candidate),
           ) as TValue[]
-          const visible = nextVisible.some(
-            (candidate) => valueKey(candidate) === toggledKey,
-          )
           options.visible.onChange(nextVisible, {
             reason: {
               type: 'toggle',
@@ -256,7 +253,7 @@ function createInteractiveLegendControl({
 >[0]): ChartHostControlInstance {
   let root: HTMLDivElement | undefined
   let status: HTMLSpanElement | undefined
-  const buttons = new Map<string, HTMLButtonElement>()
+  let buttons = new Map<string, HTMLButtonElement>()
   let pointerValue: ChartKey | null = null
   let keyboardValue: ChartKey | null = null
   let paintedValue: ChartKey | null = null
@@ -284,6 +281,7 @@ function createInteractiveLegendControl({
     update(nextControl, scene) {
       const control = asInteractiveLegendControl(nextControl)
       const element = ensureRoot(container)
+      syncChartLang(element, scene.locale)
       if (!element.isConnected || element.parentElement !== container) {
         container.append(element)
       }
@@ -296,45 +294,43 @@ function createInteractiveLegendControl({
       element.style.gap = `${control.gap}px`
       element.style.padding = `${control.padding}px 0`
 
-      const retained = new Set<string>()
+      const retained = new Map<string, HTMLButtonElement>()
       for (const item of control.items) {
-        retained.add(item.key)
         const button = buttons.get(item.key) ?? createButton(element, item.key)
-        buttons.set(item.key, button)
+        retained.set(item.key, button)
         syncButton(button, item, control)
-        if (control.hover && item.visible) {
-          button.onpointerenter = () => {
-            pointerValue = item.value
-            paintEmphasis()
-          }
-          button.onpointerleave = () => {
-            pointerValue = null
-            paintEmphasis()
-          }
-          button.onfocus = () => {
-            keyboardValue = item.value
-            paintEmphasis()
-          }
-          button.onblur = () => {
-            keyboardValue = null
-            paintEmphasis()
-          }
-        } else {
-          button.onpointerenter = null
-          button.onpointerleave = null
-          button.onfocus = null
-          button.onblur = null
-        }
+        const hover = control.hover && item.visible
+        button.onpointerenter = hover
+          ? () => {
+              pointerValue = item.value
+              paintEmphasis()
+            }
+          : null
+        button.onpointerleave = hover
+          ? () => {
+              pointerValue = null
+              paintEmphasis()
+            }
+          : null
+        button.onfocus = hover
+          ? () => {
+              keyboardValue = item.value
+              paintEmphasis()
+            }
+          : null
+        button.onblur = hover
+          ? () => {
+              keyboardValue = null
+              paintEmphasis()
+            }
+          : null
       }
       for (const [key, button] of buttons) {
-        if (retained.has(key)) continue
-        button.remove()
-        buttons.delete(key)
+        if (!retained.has(key)) button.remove()
       }
+      buttons = retained
       let cursor = element.firstElementChild
-      for (const item of control.items) {
-        const button = buttons.get(item.key)
-        if (!button) continue
+      for (const button of buttons.values()) {
         if (button !== cursor)
           element.insertBefore(button, cursor ?? status ?? null)
         cursor = button.nextElementSibling
@@ -372,15 +368,18 @@ function createInteractiveLegendControl({
     root = host.ownerDocument.createElement('div')
     root.className = 'ts-chart__interactive-legend'
     root.setAttribute('role', 'group')
-    root.style.position = 'absolute'
-    root.style.boxSizing = 'border-box'
-    root.style.display = 'grid'
-    root.style.alignItems = 'center'
-    root.style.pointerEvents = 'auto'
+    Object.assign(root.style, {
+      position: 'absolute',
+      boxSizing: 'border-box',
+      display: 'grid',
+      alignItems: 'center',
+      pointerEvents: 'auto',
+    })
     status = host.ownerDocument.createElement('span')
     status.setAttribute('role', 'status')
     status.setAttribute('aria-live', 'polite')
-    visuallyHide(status)
+    status.style.cssText =
+      'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0, 0, 0, 0);white-space:nowrap;border:0'
     root.append(status)
     host.append(root)
     return root
@@ -391,29 +390,32 @@ function createButton(root: HTMLDivElement, key: string) {
   const button = root.ownerDocument.createElement('button')
   button.type = 'button'
   button.dataset.chartLegendKey = key
-  button.style.boxSizing = 'border-box'
-  button.style.display = 'inline-flex'
-  button.style.alignItems = 'center'
-  button.style.justifyContent = 'center'
-  button.style.gap = '7px'
-  button.style.minWidth = '0'
-  button.style.minHeight = `${controlItemHeight}px`
-  button.style.padding = '8px 12px'
-  button.style.border =
-    '1px solid color-mix(in srgb, CanvasText 28%, transparent)'
-  button.style.borderRadius = '999px'
-  button.style.color = 'CanvasText'
-  button.style.cursor = 'pointer'
-  button.style.font = '600 13px/1 system-ui, sans-serif'
-  button.style.outlineOffset = '3px'
+  Object.assign(button.style, {
+    boxSizing: 'border-box',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '7px',
+    minWidth: '0',
+    minHeight: `${controlItemHeight}px`,
+    padding: '8px 12px',
+    border: '1px solid color-mix(in srgb, CanvasText 28%, transparent)',
+    borderRadius: '999px',
+    color: 'CanvasText',
+    cursor: 'pointer',
+    font: '600 13px/1 system-ui, sans-serif',
+    outlineOffset: '3px',
+  })
 
   const swatch = root.ownerDocument.createElement('span')
   swatch.dataset.chartLegendSwatch = ''
-  swatch.style.boxSizing = 'border-box'
-  swatch.style.width = '11px'
-  swatch.style.height = '11px'
-  swatch.style.flex = '0 0 auto'
-  swatch.style.borderRadius = '3px'
+  Object.assign(swatch.style, {
+    boxSizing: 'border-box',
+    width: '11px',
+    height: '11px',
+    flex: '0 0 auto',
+    borderRadius: '3px',
+  })
   const label = root.ownerDocument.createElement('span')
   label.dataset.chartLegendLabel = ''
   button.append(swatch, label)
@@ -425,8 +427,9 @@ function syncButton(
   item: InteractiveLegendControlItem,
   control: InteractiveLegendControl,
 ) {
-  button.dataset.seriesId = String(item.value)
-  button.dataset.chartLegendValue = String(item.value)
+  const value = String(item.value)
+  button.dataset.seriesId = value
+  button.dataset.chartLegendValue = value
   button.dataset.visible = String(item.visible)
   button.setAttribute('aria-label', item.ariaLabel)
   button.setAttribute('aria-pressed', String(item.visible))
@@ -434,7 +437,7 @@ function syncButton(
     ? 'color-mix(in srgb, CanvasText 7%, Canvas)'
     : 'Canvas'
   button.style.textDecoration = item.visible ? 'none' : 'line-through'
-  button.onclick = (event) => {
+  button.onclick = () => {
     control.toggle(item.value)
   }
   const swatch = button.querySelector<HTMLElement>('[data-chart-legend-swatch]')
@@ -453,16 +456,4 @@ function asInteractiveLegendControl(
     throw new TypeError('Expected an interactive color legend control')
   }
   return control as InteractiveLegendControl
-}
-
-function visuallyHide(element: HTMLElement) {
-  element.style.position = 'absolute'
-  element.style.width = '1px'
-  element.style.height = '1px'
-  element.style.padding = '0'
-  element.style.margin = '-1px'
-  element.style.overflow = 'hidden'
-  element.style.clip = 'rect(0, 0, 0, 0)'
-  element.style.whiteSpace = 'nowrap'
-  element.style.border = '0'
 }

@@ -39,6 +39,8 @@ interface MockNativeViewProps extends Omit<
   React.HTMLAttributes<HTMLDivElement>,
   'style'
 > {
+  accessibilityLabel?: string
+  accessibilityValue?: { text: string }
   accessible?: boolean
   style?: unknown
   testID?: string
@@ -103,6 +105,7 @@ vi.mock('react-native', async () => {
         const actionNames = accessibilityActions?.map(({ name }) => name) ?? []
         if (accessible) {
           nativeChartRoot.props = {
+            accessibilityValue: props.accessibilityValue,
             onAccessibilityAction,
             onBlur,
             onFocus,
@@ -113,6 +116,7 @@ vi.mock('react-native', async () => {
           'div',
           {
             'data-accessibility-actions': actionNames.join(' '),
+            'aria-label': props.accessibilityLabel,
             'data-accessibility-role': accessibilityRole,
             'data-focusable': String(Boolean(focusable)),
             'data-testid': testID,
@@ -331,6 +335,48 @@ describe('React Native Chart', () => {
     expect(markup).toContain('width="120" height="120"')
     expect(markup).toContain('<circle')
     expect(markup).toContain('<path')
+  })
+
+  it('announces the same localized summary on the chart and its active tooltip', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    const localized = defineChart({
+      marks: definition.marks,
+      scales: definition.scales,
+      tooltip: {
+        use: tooltip,
+        content: () => ({
+          title: 'Ventes',
+          rows: [{ label: 'Janvier', value: '12 €' }],
+        }),
+        formatKeyValue: ({ label, value }) => `${label} vaut ${value}`,
+      },
+    })
+    try {
+      await React.act(() => {
+        root.render(
+          <Chart
+            definition={localized}
+            accessibilityLabel="Ventes"
+            testID="localized"
+            width={480}
+            height={260}
+          />,
+        )
+      })
+      await React.act(() => {
+        container
+          .querySelector('[data-testid="localized"]')
+          ?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      })
+      const label = container
+        .querySelector('[data-testid=localized] [aria-label]')
+        ?.getAttribute('aria-label')
+      expect(label).toBe('Ventes\nJanvier vaut 12 €')
+      expect(nativeChartRoot.props?.accessibilityValue).toEqual({ text: label })
+    } finally {
+      await React.act(() => root.unmount())
+    }
   })
 
   it('toggles an unbound sticky tooltip once per accessibility activation', async () => {

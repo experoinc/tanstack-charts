@@ -5163,15 +5163,21 @@ Each entry records:
   Restacking onto the visual grouped-tooltip ordering change then exposed the
   same drift again: the DOM host defaulted to visual order while the native
   copy still used color-domain order.
+  Resolving accessible summaries in the React Native host pulled the tooltip
+  model into charts without a tooltip.
 - Decision: share environment-neutral focus, restoration, scene-state,
   tooltip ordering, content, anchor, and placement policy across hosts. Brand
   tooltip tokens by host and carry that host through definition types. A chart
   spec remains portable until a platform tooltip is attached; DOM and React
   Native boundaries then reject the other platform's exact token.
+  The optional native extension resolves one summary for the chart and tooltip.
+  The host retains a standalone point description when no extension is present.
 - Verification: root TypeScript rejects both exact cross-host directions.
   Deliberately widened values retain explicit runtime guards. Focused core and
   native tests cover shared formatting, anchors, placement, restoration,
   authored focus layers, inline mark states, and visual ordering.
+  The native chart test checks that both announcements match. The bundle
+  check excludes the tooltip model and summary helper from the native SVG host.
 
 ### F-169 — CSS theme defaults reach the native scene compiler
 

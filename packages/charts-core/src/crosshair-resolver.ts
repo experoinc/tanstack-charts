@@ -1,3 +1,4 @@
+import { formatDefaultChartValue } from './format-internal'
 import { measureSceneLabelBounds, physicalTextAnchor } from './guide-layout'
 import { valueKey } from './scales'
 import type {
@@ -415,19 +416,27 @@ function guideLabels(label: SceneLabel): readonly SceneLabel[] {
   ]
 }
 
+export function formatCrosshairScaleValue(
+  scale: ChartScene['scales'][string] | undefined,
+  value: ChartValue,
+  locale?: string,
+): string {
+  const identity = valueKey(value)
+  const tick = scale?.ticks.find(
+    (candidate) => valueKey(candidate.value) === identity,
+  )
+  return tick ? tick.label : formatDefaultChartValue(value, locale)
+}
+
 function formatGuideValue(
   scene: ChartScene,
   axis: 'x' | 'y',
   value: ChartValue,
   format: ((value: ChartValue) => string) | undefined,
 ): string {
-  if (format) return format(value)
-  const identity = valueKey(value)
-  const tick = scene.scales[axis]?.ticks.find(
-    (candidate) => valueKey(candidate.value) === identity,
-  )
-  if (tick) return tick.label
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
+  return format
+    ? format(value)
+    : formatCrosshairScaleValue(scene.scales[axis], value, scene.locale)
 }
 
 function clampLabel(

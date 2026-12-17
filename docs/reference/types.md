@@ -388,8 +388,9 @@ See [DOM host](./dom-host.md) and
 Host adapters share `sameChartPointIdentity`, `restoreChartFocusPoint`,
 `resolveMarkStateScene`, `orderChartTooltipPoints`,
 `createChartTooltipContent`, `resolveChartTooltipAnchor`,
-`resolveChartTooltipPlacement`, and `formatChartTooltipValue` instead of
-reimplementing focus restoration or tooltip policy.
+`resolveChartTooltipPlacement`, `formatChartTooltipValue`, and
+`formatChartTooltipAccessibilityLabel` instead of reimplementing focus
+restoration or tooltip policy.
 
 `ChartCursorState.origin` optionally carries a `ChartCursorPointIdentity` when
 a focus host publishes one of several points with equal semantic values. A
@@ -402,21 +403,21 @@ See [Focus and interaction](./focus-and-interaction.md).
 
 ## Rendering types
 
-| Type                                   | Purpose                                                                        |
-| -------------------------------------- | ------------------------------------------------------------------------------ |
-| `RenderChartOptions`                   | Renderer-neutral accessible name, description, class, tab index, and ID prefix |
-| `RenderChartSvgOptions`                | SVG specialization of `RenderChartOptions`                                     |
-| `ChartSurfaceRenderOptions`            | Render options plus optional animation                                         |
-| `ChartSurface`                         | Mounted root, optional child layers, painting, coordinates, focus, and cleanup |
-| `ChartRenderer`                        | Server shell and browser-surface renderer contract                             |
-| `ChartLayerRenderer`                   | DOM renderer that can compose itself with the host renderer                    |
-| `UniversalChartLayerRenderer`          | Definition-agnostic form of `ChartLayerRenderer`                               |
-| `ChartRendererCapabilities`            | Optional structural services supplied by a renderer                            |
-| `ChartRendererTooltipMotionCapability` | Versioned factory for an injected tooltip motion controller                    |
-| `ChartTooltipMotionController`         | Tooltip paint, hide, and cleanup motion lifecycle                              |
-| `ChartTooltipMotionSnapshot`           | Tooltip position, velocity, and presence state before repaint                  |
-| `ChartSvgRenderer`                     | Scene-to-SVG string function                                                   |
-| `ChartAnimationOptions`                | Duration, easing, and reduced-motion policy                                    |
+| Type                                   | Purpose                                                                                         |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `RenderChartOptions`                   | Renderer-neutral accessible name, description, roledescription, class, tab index, and ID prefix |
+| `RenderChartSvgOptions`                | SVG specialization of `RenderChartOptions`                                                      |
+| `ChartSurfaceRenderOptions`            | Render options plus optional animation                                                          |
+| `ChartSurface`                         | Mounted root, optional child layers, painting, coordinates, focus, and cleanup                  |
+| `ChartRenderer`                        | Server shell and browser-surface renderer contract                                              |
+| `ChartLayerRenderer`                   | DOM renderer that can compose itself with the host renderer                                     |
+| `UniversalChartLayerRenderer`          | Definition-agnostic form of `ChartLayerRenderer`                                                |
+| `ChartRendererCapabilities`            | Optional structural services supplied by a renderer                                             |
+| `ChartRendererTooltipMotionCapability` | Versioned factory for an injected tooltip motion controller                                     |
+| `ChartTooltipMotionController`         | Tooltip paint, hide, and cleanup motion lifecycle                                               |
+| `ChartTooltipMotionSnapshot`           | Tooltip position, velocity, and presence state before repaint                                   |
+| `ChartSvgRenderer`                     | Scene-to-SVG string function                                                                    |
+| `ChartAnimationOptions`                | Duration, easing, and reduced-motion policy                                                     |
 
 See [Rendering and export](./rendering-and-export.md).
 
@@ -468,6 +469,10 @@ their behavior:
   [Controlled keyed selection](./focus-and-interaction.md#controlled-keyed-selection).
 - `@tanstack/charts/focus/guide`: `FocusGuideLabelFormatContext` and focus-guide
   option types. See [Focus guide](./marks/focus-guide.md).
+- `@tanstack/charts/format` exports `FormattedString` and `LocaleTag`. Both
+  types are also available from `@tanstack/charts`, `@tanstack/charts/types`,
+  and `@tanstack/charts/universal`. See
+  [Accessibility](../guides/accessibility.md#localization-and-formatting).
 - `@tanstack/charts/interaction/signal`: `ControlledSignal` and
   `ControlledSignalChangeContext`. See
   [Controlled signals](../guides/interactions-and-selections.md#controlled-signals).
@@ -491,8 +496,8 @@ their behavior:
   `ContinuousCursorLabelOptions`, and `ContinuousCursorOptions`. See
   [Continuous cursor](./focus-and-interaction.md#continuous-cursor).
 - `@tanstack/charts/interaction/zoom`: `ZoomXValue`, `ZoomXWindow`,
-  `ZoomXSource`, `ZoomXAction`, `ZoomXWheelActivation`, `ZoomXChange`, and
-  `ZoomXOptions`. See
+  `ZoomXSource`, `ZoomXAction`, `ZoomXWheelActivation`, `ZoomXChange`,
+  `ZoomXDescriptionContext`, and `ZoomXOptions`. See
   [Horizontal zoom](./focus-and-interaction.md#horizontal-zoom).
 - `@tanstack/charts/polar`: `PolarOptions`, `PolarScales`, `PolarMark`,
   `PolarGuide`, `PolarGuideScene`, `PolarAngleOptions`,

@@ -98,6 +98,7 @@ export function orderedIndexes<TDatum>(
   indexes: readonly number[],
   orderBy: TransformValue<TDatum, ChartValue> | undefined,
   order: TransformOrder = 'ascending',
+  collator?: (left: string, right: string) => number,
 ): number[] {
   if (orderBy === undefined) return [...indexes]
   const values = transformValues(data, orderBy)
@@ -105,13 +106,24 @@ export function orderedIndexes<TDatum>(
   return [...indexes].sort((left, right) => {
     const a = values[left]
     const b = values[right]
-    const compared = compareChartValues(a, b)
+    const compared = compareChartValues(a, b, collator)
     return compared === 0 ? left - right : compared * direction
   })
 }
 
-function compareChartValues(left: ChartValue, right: ChartValue): number {
+function compareChartValues(
+  left: ChartValue,
+  right: ChartValue,
+  collator?: (left: string, right: string) => number,
+): number {
   const a = left instanceof Date ? left.getTime() : left
   const b = right instanceof Date ? right.getTime() : right
+  if (collator) {
+    if (Number.isNaN(a) || Number.isNaN(b))
+      return Number(Number.isNaN(a)) - Number(Number.isNaN(b))
+    if (typeof a === 'string')
+      return typeof b === 'string' ? collator(a, b) || 0 : 1
+    if (typeof b === 'string') return -1
+  }
   return a < b ? -1 : a > b ? 1 : 0
 }

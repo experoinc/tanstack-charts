@@ -30,11 +30,54 @@ visible nearby:
 />
 ```
 
-The SVG renderer emits an image role, a chart roledescription, and a `<desc>`
-when a description is supplied. The Canvas renderer places the same image role,
-name, roledescription, description, and tab index on its root while keeping all
-five canvas descendants `aria-hidden`. Do not put instructions, conclusions,
-and all underlying data into one enormous accessible name.
+The SVG renderer emits an image role, a chart roledescription (overridable via
+`ariaRoleDescription`, defaulting to `"chart"`, or omitted when `""`), an
+optional `lang` attribute propagated from `locale` / `typography.locale`, and a
+`<desc>` when a description is supplied. The Canvas renderer places the same
+image role, name, roledescription, `lang`, description, and tab index on its
+root while keeping all five canvas descendants `aria-hidden`. Do not put
+instructions, conclusions, and all underlying data into one enormous accessible
+name.
+
+## Localization and formatting
+
+Localized charts should override every user-presentable label and accessible
+string rather than relying on ambient locale defaults or English fallbacks:
+
+- Pass `ariaRoleDescription` (or `""` to omit `aria-roledescription`) alongside
+  `ariaLabel` and `ariaDescription` on renderers, DOM hosts, and framework
+  `<Chart>` components.
+- Pass `locale` on DOM hosts and framework `<Chart>` components (or
+  `typography.locale` in `createChartScene`). Scene compilation trims explicit
+  tags, treats blanks as absent, and throws `RangeError` for malformed tags.
+  When omitted, DOM hosts read the nearest `[lang]` and ignore invalid tags.
+  SVG and Canvas roots and owned DOM overlays emit the scene language.
+- Axis tick formatters and configured scale formatters take precedence over
+  fallback formatting. Crosshairs reuse matching tick labels. Numeric axis and
+  control fallbacks use `String`, while date fallbacks use the scene locale.
+  Tooltip numbers use the scene locale or the browser default. Tooltip dates
+  stay in UTC ISO format.
+- On `zoomX`, pass `ariaDescription` as either a localized string or a
+  `(context) => string` callback receiving `window`, `startText`, `endText`,
+  `wheelActivation`, and `keyboard`.
+- On built-in tooltips, supply `content` (with `formatKeyValue` for structured
+  ARIA labels), `format`, or `formatGroup`, or override `groupLabel`,
+  `invalidDateText`, `formatRange`, `formatKeyValue`, and `formatPair`.
+- On ordered transforms (`cumulative`, `rollingWindow`, `waterfall`, `pie`),
+  pass `collator` (such as `createCollator(locale)`) for locale-aware string
+  ordering.
+
+Import formatting helpers from `@tanstack/charts/format`:
+
+- `localeTag(value)` validates and canonicalizes a locale string. Pass the
+  resulting `LocaleTag` or a nonempty list of tags to `createNumberFormatter`,
+  `createDateFormatter`, or `createCollator` to reuse an Intl instance.
+- Number and date formatters return `FormattedString`. Use `formattedString`
+  to mark text from your message catalog. These types help distinguish text
+  from locale tags. They do not verify translations or check values typed as
+  `any`.
+- `collectChartLabels(scene)` collects label text from the scene and its
+  focus-guide candidates for localization tests.
 
 ## Preserve semantic context outside the surface
 

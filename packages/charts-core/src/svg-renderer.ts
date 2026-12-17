@@ -1,4 +1,10 @@
-import { number, escapeText, escapeAttribute } from './markup-internal'
+import {
+  number,
+  escapeText,
+  escapeAttribute,
+  renderSurfaceAriaAttributes,
+  renderAttribute,
+} from './markup-internal'
 import type {
   ChartScene,
   RenderChartSvgOptions,
@@ -28,9 +34,7 @@ export function renderChartSvgWithHooks(
   hooks?: ChartSvgRenderHooks,
 ): string {
   const idPrefix = options.idPrefix ?? ''
-  const className = options.className
-    ? `ts-chart ${options.className}`
-    : 'ts-chart'
+  const className = `ts-chart${options.className ? ' ' + options.className : ''}`
   const description = options.ariaDescription
     ? `<desc>${escapeText(options.ariaDescription)}</desc>`
     : ''
@@ -56,7 +60,7 @@ export function renderChartSvgWithHooks(
           idPrefix,
         )
 
-  return `<svg class="${escapeAttribute(className)}" width="100%" height="100%" viewBox="0 0 ${number(scene.width)} ${number(scene.height)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}" tabindex="${number(options.tabIndex ?? 0)}"${direction} style="display:block;overflow:visible">${description}${definitions}${background}${renderSceneNodes(scene.nodes, idPrefix, hooks, svgRenderChildren(options))}</svg>`
+  return `<svg class="${escapeAttribute(className)}" width="100%" height="100%" viewBox="0 0 ${number(scene.width)} ${number(scene.height)}"${renderSurfaceAriaAttributes(options, scene.locale, false)} tabindex="${number(options.tabIndex ?? 0)}"${direction} style="display:block;overflow:visible">${description}${definitions}${background}${renderSceneNodes(scene.nodes, idPrefix, hooks, svgRenderChildren(options))}</svg>`
 }
 
 export function renderSceneNodes(
@@ -91,7 +95,11 @@ function renderNode(
   idPrefix: string,
   children?: SvgRenderChildren,
 ): string {
-  const common = renderCommon(node, hooks, idPrefix)
+  const common =
+    renderAttribute('data-ts-key', node.key) +
+    renderAttribute('class', node.className || undefined) +
+    (node.ariaHidden ? ' aria-hidden="true"' : '') +
+    renderStyle(node.style, hooks, idPrefix)
 
   switch (node.kind) {
     case 'group': {
@@ -107,51 +115,36 @@ function renderNode(
     }
     case 'rule':
       return `<line${common} x1="${number(node.x1)}" y1="${number(node.y1)}" x2="${number(node.x2)}" y2="${number(node.y2)}"/>`
-    case 'polyline': {
-      const path = node.path ?? pointsPath(node.points, false)
-      return `<path${common} d="${escapeAttribute(path)}" vector-effect="non-scaling-stroke"/>`
-    }
+    case 'polyline':
     case 'area': {
+      const polygons = node.kind === 'area' ? node.polygons : undefined
       const path =
-        node.polygons !== undefined
-          ? polygonsPath(node.polygons)
-          : (node.path ?? pointsPath(node.points, true))
-      const fillRule = node.polygons === undefined ? '' : ' fill-rule="evenodd"'
+        polygons === undefined
+          ? (node.path ?? pointsPath(node.points, node.kind === 'area'))
+          : polygonsPath(polygons)
+      const fillRule = polygons === undefined ? '' : ' fill-rule="evenodd"'
       return `<path${common} d="${escapeAttribute(path)}"${fillRule} vector-effect="non-scaling-stroke"/>`
     }
     case 'dot':
       return `<circle${common} cx="${number(node.x)}" cy="${number(node.y)}" r="${number(node.radius)}"/>`
     case 'rect':
       return node.cornerRadii === undefined
-        ? `<rect${common} x="${number(node.x)}" y="${number(node.y)}" width="${number(node.width)}" height="${number(node.height)}"${node.radius === undefined ? '' : ` rx="${number(node.radius)}"`}/>`
+        ? `<rect${common} x="${number(node.x)}" y="${number(node.y)}" width="${number(node.width)}" height="${number(node.height)}"${renderAttribute('rx', node.radius)}/>`
         : `<path${common} d="${rectCornerRadiiPath(node.x, node.y, node.width, node.height, node.cornerRadii)}"/>`
     case 'label': {
       const transform =
         node.rotate === undefined
           ? ''
           : ` transform="rotate(${number(node.rotate)} ${number(node.x)} ${number(node.y)})"`
-      const anchor = node.anchor ? ` text-anchor="${node.anchor}"` : ''
-      const baseline = node.baseline
-        ? ` dominant-baseline="${node.baseline}"`
-        : ''
-      const fontSize =
-        node.fontSize === undefined
-          ? ''
-          : ` font-size="${number(node.fontSize)}"`
-      const fontWeight =
-        node.fontWeight === undefined
-          ? ''
-          : ` font-weight="${number(node.fontWeight)}"`
-      return `<text${common} x="${number(node.x)}" y="${number(node.y)}"${anchor}${baseline}${transform}${fontSize}${fontWeight} font-family="inherit">${escapeText(node.text)}</text>`
+      return `<text${common} x="${number(node.x)}" y="${number(node.y)}"${renderAttribute('text-anchor', node.anchor)}${renderAttribute('dominant-baseline', node.baseline)}${transform}${renderAttribute('font-size', node.fontSize)}${renderAttribute('font-weight', node.fontWeight)} font-family="inherit">${escapeText(node.text)}</text>`
     }
   }
 }
 
 function polygonsPath(polygons: readonly ScenePolygon[]) {
   return polygons
-    .flatMap((polygon) => polygon)
-    .filter((ring) => ring.length > 0)
-    .map((ring) => pointsPath(ring, true))
+    .flat()
+    .map((ring) => (ring.length ? pointsPath(ring, true) : ''))
     .join('')
 }
 
@@ -159,11 +152,11 @@ function pointsPath(
   points: readonly (readonly [number, number])[],
   close: boolean,
 ) {
-  return `${points
-    .map(
-      ([x, y], index) => `${index === 0 ? 'M' : 'L'}${number(x)},${number(y)}`,
-    )
-    .join('')}${close ? 'Z' : ''}`
+  return (
+    (points.length ? 'M' : '') +
+    points.map(([x, y]) => `${number(x)},${number(y)}`).join('L') +
+    (close ? 'Z' : '')
+  )
 }
 
 export function renderSvgClip(node: SceneGroup, idPrefix: string) {
@@ -182,19 +175,6 @@ function stableId(value: string) {
     hash = Math.imul(hash ^ value.charCodeAt(index), 16777619)
   }
   return (hash >>> 0).toString(36)
-}
-
-function renderCommon(
-  node: SceneNode,
-  hooks: ChartSvgRenderHooks | undefined,
-  idPrefix: string,
-): string {
-  const key = ` data-ts-key="${escapeAttribute(node.key)}"`
-  const className = node.className
-    ? ` class="${escapeAttribute(node.className)}"`
-    : ''
-  const ariaHidden = node.ariaHidden ? ' aria-hidden="true"' : ''
-  return `${key}${className}${ariaHidden}${renderStyle(node.style, hooks, idPrefix)}`
 }
 
 function renderStyle(
@@ -224,13 +204,4 @@ function paint(
   return value && hooks?.resolvePaint
     ? hooks.resolvePaint(value, idPrefix)
     : value
-}
-
-function renderAttribute(
-  name: string,
-  value: string | number | undefined,
-): string {
-  return value == null
-    ? ''
-    : ` ${name}="${typeof value === 'number' ? number(value) : escapeAttribute(value)}"`
 }

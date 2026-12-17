@@ -1,3 +1,4 @@
+import { formatDefaultNumber } from './format-internal'
 import type {
   ChartFocusState,
   ChartPoint,
@@ -27,15 +28,9 @@ export function orderChartTooltipPoints<
   if (sort === 'focus') return [...points]
   if (typeof sort === 'function') return [...points].sort(sort)
   if (sort !== 'color-domain') {
-    const first = points[0]
-    const sharedX =
-      first !== undefined &&
-      points.every((point) => sameChartTooltipValue(point.xValue, first.xValue))
-    const sharedY =
-      first !== undefined &&
-      points.every((point) => sameChartTooltipValue(point.yValue, first.yValue))
+    const axis = sharedTooltipAxis(points)
     return [...points].sort((left, right) =>
-      sharedY && !sharedX
+      axis === 'y'
         ? left.x - right.x || left.y - right.y
         : left.y - right.y || left.x - right.x,
     )
@@ -95,38 +90,23 @@ export function resolveChartTooltipAnchor<
   const anchor = options?.anchor ?? 'point'
   if (anchor === 'point') return fallback
   if (anchor === 'pointer') return pointer ?? fallback
-  if (anchor === 'group-center') {
-    let x1 = point.x
-    let x2 = point.x
-    let y1 = point.y
-    let y2 = point.y
-    for (const candidate of points) {
-      x1 = Math.min(x1, candidate.x)
-      x2 = Math.max(x2, candidate.x)
-      y1 = Math.min(y1, candidate.y)
-      y2 = Math.max(y2, candidate.y)
-    }
-    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }
-  }
-  if (typeof anchor === 'object') {
+  if (anchor === 'group-center' || typeof anchor === 'object') {
     return {
       x: resolveTooltipCoordinate(
         'x',
-        anchor.x,
+        anchor === 'group-center' ? anchor : anchor.x,
         point,
         points,
         scene,
         pointer,
-        fallback.x,
       ),
       y: resolveTooltipCoordinate(
         'y',
-        anchor.y,
+        anchor === 'group-center' ? anchor : anchor.y,
         point,
         points,
         scene,
         pointer,
-        fallback.y,
       ),
     }
   }
@@ -142,14 +122,41 @@ export function resolveChartTooltipAnchor<
     : fallback
 }
 
-export function formatChartTooltipValue(value: ChartValue) {
+export function formatChartTooltipValue(
+  value: ChartValue,
+  options?: { readonly locale?: string; readonly invalidDateText?: string },
+) {
   return value instanceof Date
     ? Number.isNaN(+value)
-      ? 'Invalid Date'
+      ? (options?.invalidDateText ?? 'Invalid Date')
       : value.toISOString().replace('T00:00:00.000Z', '')
     : typeof value === 'number'
-      ? value.toLocaleString()
+      ? formatDefaultNumber(value, options?.locale)
       : String(value)
+}
+
+function formatTooltipKeyValue(
+  label: string,
+  value: string,
+  format?: ChartTooltipOptions['formatKeyValue'],
+) {
+  return format ? format({ label, value }) : `${label}: ${value}`
+}
+
+export function formatChartTooltipAccessibilityLabel(
+  content: ChartTooltipContent | string,
+  formatKeyValue?: ChartTooltipOptions['formatKeyValue'],
+): string {
+  return typeof content === 'string'
+    ? content
+    : [
+        content.title,
+        ...content.rows.map((row) =>
+          formatTooltipKeyValue(row.label, row.value, formatKeyValue),
+        ),
+      ]
+        .filter(Boolean)
+        .join('\n')
 }
 
 function createTooltipContentContext(
@@ -159,13 +166,32 @@ function createTooltipContentContext(
 ): ChartTooltipContentContext {
   const x = findTooltipChannelItem(options?.items, 'x')
   const y = findTooltipChannelItem(options?.items, 'y')
+  const formatOptions = {
+    locale: scene.locale,
+    invalidDateText: options?.invalidDateText,
+  }
+  const format = (value: ChartValue) =>
+    formatChartTooltipValue(value, formatOptions)
   return {
     pinned,
     xLabel: x?.label ?? findSceneLabel(scene, 'x-label') ?? 'x',
     yLabel: y?.label ?? findSceneLabel(scene, 'y-label') ?? 'y',
-    formatX: formatChartTooltipValue,
-    formatY: formatChartTooltipValue,
+    formatX: format,
+    formatY: format,
   }
+}
+
+function sharedTooltipAxis(points: readonly ChartPoint[]) {
+  const first = points[0]
+  if (!first) return
+  if (
+    points.every((point) => sameChartTooltipValue(point.xValue, first.xValue))
+  )
+    return 'x'
+  if (
+    points.every((point) => sameChartTooltipValue(point.yValue, first.yValue))
+  )
+    return 'y'
 }
 
 function defaultTooltipContent(
@@ -179,71 +205,51 @@ function defaultTooltipContent(
   const x = findTooltipChannelItem(options?.items, 'x')
   const y = findTooltipChannelItem(options?.items, 'y')
   const group = findTooltipChannelItem(options?.items, 'group')
-  const sharedX =
-    points.length > 1 &&
-    points.every((candidate) =>
-      sameChartTooltipValue(candidate.xValue, point.xValue),
-    )
-  const sharedY =
-    points.length > 1 &&
-    points.every((candidate) =>
-      sameChartTooltipValue(candidate.yValue, point.yValue),
-    )
-
-  if (sharedX || sharedY) {
-    const axis = sharedX ? 'x' : 'y'
-    const axisItem = sharedX ? x : y
-    const label = axisItem?.label ?? findSceneLabel(scene, `${axis}-label`)
-    const value = formatPointAxis(point, axis, axisItem, context)
-    return {
-      title: label ? `${label}: ${value}` : value,
-      rows: points.map((candidate) => ({
-        label: formatTooltipGroup(candidate, group, context),
-        value: formatPointAxis(
-          candidate,
-          sharedX ? 'y' : 'x',
-          sharedX ? y : x,
-          context,
-        ),
-        color: candidate.color,
-        active: candidate === context.primaryPoint,
-      })),
-    }
-  }
-
   if (points.length > 1) {
+    const axis = sharedTooltipAxis(points)
+    const axisItem = axis === 'x' ? x : y
+    let title: string | undefined
+    if (axis) {
+      const label = axisItem?.label ?? findSceneLabel(scene, `${axis}-label`)
+      const value = formatPointAxis(point, axis, axisItem, context, options)
+      title = label
+        ? formatTooltipKeyValue(label, value, options?.formatKeyValue)
+        : value
+    }
     return {
-      rows: points.map((candidate) => ({
-        label: formatTooltipGroup(candidate, group, context),
-        value: `${formatPointAxis(candidate, 'x', x, context)} · ${formatPointAxis(candidate, 'y', y, context)}`,
-        color: candidate.color,
-        active: candidate === context.primaryPoint,
-      })),
+      ...(axis ? { title } : {}),
+      rows: points.map((candidate) => {
+        const value = (channel: 'x' | 'y') =>
+          formatPointAxis(
+            candidate,
+            channel,
+            channel === 'x' ? x : y,
+            context,
+            options,
+          )
+        const pair = () => {
+          const x = value('x')
+          const y = value('y')
+          return options?.formatPair
+            ? options.formatPair({ x, y })
+            : `${x} · ${y}`
+        }
+        return {
+          label: formatTooltipGroup(candidate, group, context),
+          value: axis ? value(axis === 'x' ? 'y' : 'x') : pair(),
+          color: candidate.color,
+          active: candidate === context.primaryPoint,
+        }
+      }),
     }
   }
 
-  const items = options?.items
+  const items = options?.items ?? ['x', 'y']
+  const showGroup = point.group != null && !items.some(isTooltipGroupItem)
   return {
-    title:
-      point.group == null || items?.some(isTooltipGroupItem)
-        ? undefined
-        : formatTooltipGroup(point, group, context),
-    color:
-      point.group == null || items?.some(isTooltipGroupItem)
-        ? undefined
-        : point.color,
-    rows: items
-      ? tooltipItemRows(point, items, context)
-      : [
-          {
-            label: context.xLabel,
-            value: formatPointAxis(point, 'x', x, context),
-          },
-          {
-            label: context.yLabel,
-            value: formatPointAxis(point, 'y', y, context),
-          },
-        ],
+    title: showGroup ? formatTooltipGroup(point, group, context) : undefined,
+    color: showGroup ? point.color : undefined,
+    rows: tooltipItemRows(point, items, context, options),
   }
 }
 
@@ -251,26 +257,18 @@ function tooltipItemRows(
   point: ChartPoint,
   items: readonly ChartTooltipItem<any, any, any>[],
   context: ChartTooltipContentContext,
+  options?: ChartTooltipOptions<any, any, any>,
 ) {
+  const defaultGroupLabel = options?.groupLabel ?? 'Group'
   return items.flatMap((item) => {
-    if (typeof item === 'string') {
-      if (item === 'group') {
-        return [{ label: 'Group', value: point.groupLabel, color: point.color }]
-      }
-      return [
-        {
-          label: item === 'x' ? context.xLabel : context.yLabel,
-          value: formatPointAxis(point, item, undefined, context),
-        },
-      ]
-    }
+    if (typeof item === 'string') item = { channel: item }
     if ('channel' in item) {
       const text = item.text?.(point, context)
       if (item.text && text == null) return []
       if (item.channel === 'group') {
         return [
           {
-            label: item.label ?? 'Group',
+            label: item.label ?? defaultGroupLabel,
             value: text ?? point.groupLabel,
             color: point.color,
           },
@@ -282,7 +280,8 @@ function tooltipItemRows(
             item.label ??
             (item.channel === 'x' ? context.xLabel : context.yLabel),
           value:
-            text ?? formatPointAxis(point, item.channel, undefined, context),
+            text ??
+            formatPointAxis(point, item.channel, undefined, context, options),
         },
       ]
     }
@@ -296,7 +295,7 @@ function tooltipItemRows(
       return [
         {
           label: item.label ?? item.field,
-          value: text ?? formatChartTooltipValue(value),
+          value: text ?? context.formatY(value),
         },
       ]
     }
@@ -342,18 +341,20 @@ function formatPointAxis(
   axis: 'x' | 'y',
   item: ChartTooltipChannelItem<any, any, any> | undefined,
   context: ChartTooltipContentContext,
+  options?: ChartTooltipOptions<any, any, any>,
 ) {
   const itemText = item?.text?.(point, context)
   if (itemText != null) return itemText
-  const start = axis === 'x' ? point.x1Value : point.y1Value
-  const end = axis === 'x' ? point.x2Value : point.y2Value
-  const interval = axis === 'x' ? point.xInterval : point.yInterval
+  const format = axis === 'x' ? context.formatX : context.formatY
+  const start = point[`${axis}1Value`]
+  const end = point[`${axis}2Value`]
+  const interval = point[`${axis}Interval`]
   if (
     interval === 'difference' &&
     typeof start === 'number' &&
     typeof end === 'number'
   ) {
-    return formatChartTooltipValue(end - start)
+    return format(end - start)
   }
   if (
     interval === 'range' &&
@@ -361,9 +362,13 @@ function formatPointAxis(
     end !== undefined &&
     !sameChartTooltipValue(start, end)
   ) {
-    return `${formatChartTooltipValue(start)}–${formatChartTooltipValue(end)}`
+    const startText = format(start)
+    const endText = format(end)
+    return options?.formatRange
+      ? options.formatRange({ start: startText, end: endText })
+      : `${startText}–${endText}`
   }
-  return formatChartTooltipValue(axis === 'x' ? point.xValue : point.yValue)
+  return format(point[`${axis}Value`])
 }
 
 function findSceneLabel(scene: ChartScene, key: string) {
@@ -382,12 +387,12 @@ function resolveTooltipCoordinate(
   points: readonly ChartPoint[],
   scene: ChartScene,
   pointer: ChartTooltipPosition | null,
-  fallback: number,
 ) {
-  if (source === 'point') return axis === 'x' ? point.x : point.y
+  const fallback = point[axis]
+  if (source === 'point') return fallback
   if (source === 'pointer') return pointer?.[axis] ?? fallback
   if (source === 'value') {
-    const value = axis === 'x' ? point.xValue : point.yValue
+    const value = point[`${axis}Value`]
     const scale = scene.scales[axis]
     const position = (scale?.viewport?.map ?? scale?.map)?.(value)
     return position !== undefined && Number.isFinite(position)
@@ -395,10 +400,10 @@ function resolveTooltipCoordinate(
       : fallback
   }
   if (source === 'group-center') {
-    let minimum = axis === 'x' ? point.x : point.y
+    let minimum = point[axis]
     let maximum = minimum
     for (const candidate of points) {
-      const position = axis === 'x' ? candidate.x : candidate.y
+      const position = candidate[axis]
       minimum = Math.min(minimum, position)
       maximum = Math.max(maximum, position)
     }

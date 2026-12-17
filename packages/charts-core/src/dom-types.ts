@@ -351,6 +351,8 @@ export interface ChartHostCommonOptions<
   TXValue extends ChartValue = ChartValue,
   TYValue extends ChartValue = ChartValue,
 > extends RenderChartSvgOptions {
+  /** Optional BCP-47 locale forwarded to scene typography, `lang`, and default formatters. */
+  locale?: string
   height?: number
   aspectRatio?: number
   width?: number
@@ -375,6 +377,8 @@ export interface ChartRendererHostCommonOptions<
   TYValue extends ChartValue = ChartValue,
 > extends RenderChartOptions {
   renderer: ChartRenderer<NoInfer<TDatum>, NoInfer<TXValue>, NoInfer<TYValue>>
+  /** Optional BCP-47 locale forwarded to scene typography, `lang`, and default formatters. */
+  locale?: string
   height?: number
   aspectRatio?: number
   width?: number

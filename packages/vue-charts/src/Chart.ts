@@ -52,6 +52,8 @@ const ChartImplementation = defineComponent({
     definition: { required: true },
     ariaLabel: { type: String, required: true },
     ariaDescription: String,
+    ariaRoleDescription: String,
+    locale: String,
     height: Number,
     aspectRatio: Number,
     width: Number,

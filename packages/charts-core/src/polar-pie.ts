@@ -90,6 +90,7 @@ export function pie<TDatum extends object>(
     sourceIndexes,
     options.orderBy,
     options.order,
+    options.collator,
   )
   const completeRevolution =
     Math.abs(Math.abs(sweep) - tau) <= fullRevolutionTolerance

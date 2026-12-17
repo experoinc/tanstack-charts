@@ -86,6 +86,7 @@ export function waterfall<TDatum extends object>(
       validIndexes,
       options.orderBy,
       options.order,
+      options.collator,
     )
     let cursor = 0
     const steps = ordered.map((index) => {

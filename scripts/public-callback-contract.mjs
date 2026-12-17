@@ -163,9 +163,15 @@ const callbackInventory = {
       '$call.onChange',
     ],
     ['@tanstack/charts:src/interaction-signal.ts:ControlledSignal', 'onChange'],
+    ['@tanstack/charts:src/format.ts:createDateFormatter', '$call.$return'],
+    ['@tanstack/charts:src/format.ts:createNumberFormatter', '$call.$return'],
+    [
+      '@tanstack/charts:src/tooltip-model.ts:formatChartTooltipAccessibilityLabel',
+      '$call.formatKeyValue',
+    ],
     [
       '@tanstack/charts:src/interaction-zoom.ts:ZoomXOptions',
-      'format onActiveChange',
+      'ariaDescription format onActiveChange',
     ],
     [
       '@tanstack/charts:src/interactive-legend.ts:InteractiveColorLegendOptions',
@@ -380,7 +386,7 @@ const callbackInventory = {
     ['@tanstack/charts:src/types.ts:ChartTooltipItemBase', 'text'],
     [
       '@tanstack/charts:src/types.ts:ChartTooltipOptions',
-      'anchor content format formatGroup',
+      'anchor content format formatGroup formatKeyValue formatPair formatRange',
     ],
     ['@tanstack/charts:src/types.ts:ResponsiveChartConfig', 'chart'],
     ['@tanstack/charts:src/types.ts:ResponsiveChartDefinition', 'chart'],
@@ -509,6 +515,8 @@ const callbackInventory = {
     ],
     ['@tanstack/charts:src/network-sankey.ts:SankeyLinkComparator', '$call'],
     ['@tanstack/charts:src/network-sankey.ts:SankeyNodeComparator', '$call'],
+    ['@tanstack/charts:src/format.ts:createCollator', '$call.$return'],
+    ['@tanstack/charts:src/transform.ts:TransformOrderOptions', 'collator'],
     ['@tanstack/charts:src/types.ts:ChartTooltipOptions', 'sort'],
     ['@tanstack/charts:src/types.ts:ChartTooltipSort', '$call'],
     [
@@ -729,7 +737,7 @@ const callbackInventory = {
     ],
     [
       '@tanstack/react-native-charts:src/Tooltip.tsx:NativeChartTooltipExtension',
-      'create create.$return',
+      'create create.$return describeFocus',
     ],
     [
       '@tanstack/react-native-charts:src/Tooltip.tsx:NativeChartTooltipProps',

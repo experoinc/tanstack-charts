@@ -50,6 +50,8 @@ export interface RendererChartCommonProps<
   renderer: ChartRenderer<NoInfer<TDatum>, NoInfer<TXValue>, NoInfer<TYValue>>
   ariaLabel: string
   ariaDescription?: string
+  ariaRoleDescription?: string
+  locale?: string
   height?: number
   aspectRatio?: number
   width?: number
@@ -103,6 +105,8 @@ export function RendererChartImplementation<
   const {
     ariaLabel,
     ariaDescription,
+    ariaRoleDescription,
+    locale,
     height,
     aspectRatio,
     width,
@@ -146,6 +150,8 @@ export function RendererChartImplementation<
     renderer,
     ariaLabel,
     ariaDescription,
+    ariaRoleDescription,
+    locale,
     height,
     aspectRatio: resolvedAspectRatio,
     width,

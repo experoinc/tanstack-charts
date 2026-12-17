@@ -13,11 +13,12 @@ interface FontStyle {
   weight: string
   direction: CanvasDirection
   letterSpacing: number
+  locale: string | undefined
 }
 
 export interface DomTextMeasurer {
   measureText: ChartTextMeasurer
-  typography: () => ChartTextTypography
+  typography: (locale?: string) => ChartTextTypography
   refresh: () => boolean
   invalidate: () => void
 }
@@ -45,13 +46,14 @@ export function createDomTextMeasurer(container: HTMLElement): DomTextMeasurer {
       cache.set(key, metrics)
       return metrics
     },
-    typography() {
+    typography(locale) {
       return {
         fontFamily: style.family,
         fontStyle: style.style,
         fontStretch: style.stretch,
         letterSpacing: style.letterSpacing,
         direction: style.direction,
+        locale: locale?.trim() || style.locale,
       }
     },
     refresh() {
@@ -82,7 +84,18 @@ export function createDomTextMeasurer(container: HTMLElement): DomTextMeasurer {
             ? 'ltr'
             : 'inherit',
       letterSpacing: finiteCssPixels(computed?.letterSpacing),
+      locale: inheritedLocale(container),
     }
+  }
+}
+
+function inheritedLocale(container: HTMLElement) {
+  const lang = container.closest?.('[lang]')?.getAttribute('lang')?.trim()
+  if (!lang) return undefined
+  try {
+    return Intl.getCanonicalLocales(lang)[0]
+  } catch {
+    return undefined
   }
 }
 
@@ -148,41 +161,30 @@ function paintedBounds(
 }
 
 function fontSignature(style: FontStyle): string {
-  return [
-    style.family,
-    style.style,
-    style.stretch,
-    style.weight,
-    style.direction,
-    style.letterSpacing,
-  ].join('\u0000')
+  return Object.values(style).join('\u0000')
 }
 
+const stretches: readonly CanvasFontStretch[] = [
+  'ultra-condensed',
+  'extra-condensed',
+  'condensed',
+  'semi-condensed',
+  'normal',
+  'semi-expanded',
+  'expanded',
+  'extra-expanded',
+  'ultra-expanded',
+]
+
 function normalizeFontStretch(value: string | undefined): CanvasFontStretch {
-  if (
-    value === 'ultra-condensed' ||
-    value === 'extra-condensed' ||
-    value === 'condensed' ||
-    value === 'semi-condensed' ||
-    value === 'normal' ||
-    value === 'semi-expanded' ||
-    value === 'expanded' ||
-    value === 'extra-expanded' ||
-    value === 'ultra-expanded'
-  ) {
-    return value
-  }
+  const named = stretches.find((stretch) => stretch === value)
+  if (named) return named
   const percentage = Number.parseFloat(value ?? '')
   if (!Number.isFinite(percentage)) return 'normal'
-  if (percentage <= 50) return 'ultra-condensed'
-  if (percentage <= 62.5) return 'extra-condensed'
-  if (percentage <= 75) return 'condensed'
-  if (percentage <= 87.5) return 'semi-condensed'
-  if (percentage < 112.5) return 'normal'
-  if (percentage < 125) return 'semi-expanded'
-  if (percentage < 150) return 'expanded'
-  if (percentage < 200) return 'extra-expanded'
-  return 'ultra-expanded'
+  const index = [50, 62.5, 75, 87.5, 112.5, 125, 150, 200].findIndex(
+    (limit, i) => (i < 4 ? percentage <= limit : percentage < limit),
+  )
+  return stretches[index] ?? 'ultra-expanded'
 }
 
 function finiteCssPixels(value: string | undefined): number {

@@ -145,69 +145,47 @@ function stripSceneNodeInteraction(
   node: SceneNode,
   conditional: 'remove' | 'reject' | 'preserve-states',
 ): SceneNode {
+  const preserve = conditional === 'preserve-states'
   if (node.kind === 'group') {
+    const { focus, focusCandidateIndex: _index, ...group } = node
+    const {
+      states,
+      pointOwner: _owner,
+      pointOwners: _owners,
+      ...decorative
+    } = group
     if (
       conditional !== 'remove' &&
-      (node.focus || (conditional === 'reject' && node.states))
+      (focus || (conditional === 'reject' && states))
     ) {
       throw new TypeError(
         'decorative() cannot wrap scene geometry with focus or state behavior',
       )
     }
     const children =
-      node.focus?.retarget && node.focus.candidates
-        ? node.focus.candidates
-        : node.children
-    const {
-      focus: _focus,
-      states: _states,
-      pointOwner: _pointOwner,
-      pointOwners: _pointOwners,
-      focusCandidateIndex: _focusCandidateIndex,
-      ...decorative
-    } = node
+      focus?.retarget && focus.candidates ? focus.candidates : node.children
     return {
-      ...decorative,
-      ...(conditional === 'preserve-states' && _states
-        ? { states: _states }
-        : {}),
-      ...(conditional === 'preserve-states' && _pointOwner
-        ? { pointOwner: _pointOwner }
-        : {}),
-      ...(conditional === 'preserve-states' && _pointOwners
-        ? { pointOwners: _pointOwners }
-        : {}),
+      ...(preserve ? group : decorative),
       children: children.map((child) =>
         stripSceneNodeInteraction(child, conditional),
       ),
     }
   }
-
   if (node.kind === 'label') {
-    const {
-      pointOwner: _pointOwner,
-      pointOwners: _pointOwners,
-      ...decorative
-    } = node
-    return conditional === 'preserve-states' ? node : decorative
+    const { pointOwner: _owner, pointOwners: _owners, ...decorative } = node
+    return preserve ? node : decorative
   }
   const {
-    interaction: _interaction,
-    pointOwner: _pointOwner,
-    pointOwners: _pointOwners,
+    interaction,
+    pointOwner = interaction?.point,
+    pointOwners = interaction?.points,
     ...decorative
   } = node
-  return conditional === 'preserve-states'
-    ? {
-        ...decorative,
-        ...(_pointOwner || _interaction?.point
-          ? { pointOwner: _pointOwner ?? _interaction?.point }
-          : {}),
-        ...(_pointOwners || _interaction?.points
-          ? { pointOwners: _pointOwners ?? _interaction?.points }
-          : {}),
-      }
-    : decorative
+  return {
+    ...decorative,
+    ...(preserve && pointOwner ? { pointOwner } : {}),
+    ...(preserve && pointOwners ? { pointOwners } : {}),
+  }
 }
 
 function metadataPoints<

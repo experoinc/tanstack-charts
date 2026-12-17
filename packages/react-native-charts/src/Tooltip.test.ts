@@ -331,6 +331,30 @@ describe('native tooltip model', () => {
     expect(visualRender.mock.calls[0]?.[0].points).toEqual([left, right])
     expect(colorRender.mock.calls[0]?.[0].points).toEqual([right, left])
   })
+
+  it('applies formatKeyValue to native tooltip accessibilityLabel', () => {
+    const alpha = point('alpha', 'Alpha', 4)
+    const markup = renderToStaticMarkup(
+      React.createElement(NativeChartTooltip<unknown, number, number>, {
+        scene: scene([alpha]),
+        width: 100,
+        height: 60,
+        points: [alpha],
+        pointer: null,
+        focusSource: 'keyboard',
+        options: {
+          formatKeyValue: ({ label, value }) => `${label} = ${value}`,
+        },
+        pinned: false,
+        color: '#111827',
+        resolvePaint: (value) => value,
+        dismiss: vi.fn(),
+      }),
+    )
+
+    expect(markup).toContain('x = 1')
+    expect(markup).toContain('y = 4')
+  })
 })
 
 function point(

@@ -1,3 +1,4 @@
+import { formatDefaultDateTime } from './format-internal'
 import { createGuideNodes } from './guide-nodes-internal'
 import { createInteractionAxis } from './interaction-axis-internal'
 import type { InteractionAxis } from './interaction-axis-internal'
@@ -290,7 +291,12 @@ function resolveLabel<TValue extends ContinuousCursorValue>(
 ): false | ResolvedContinuousCursorLabel<TValue> {
   if (input === false || input === undefined) return false
   return {
-    format: input.format ?? defaultFormat,
+    format:
+      input.format ??
+      ((value: TValue) =>
+        value instanceof Date
+          ? formatDefaultDateTime(value, context.locale)
+          : String(value)),
     side: input.side,
     offset: input.offset,
     paddingX: input.paddingX,
@@ -798,10 +804,6 @@ function cloneChange<
 
 function cloneValue<TValue extends ContinuousCursorValue>(value: TValue) {
   return (value instanceof Date ? new Date(value.getTime()) : value) as TValue
-}
-
-function defaultFormat(value: ContinuousCursorValue) {
-  return value instanceof Date ? value.toLocaleString() : String(value)
 }
 
 function finiteNonNegative(value: number | undefined, fallback: number) {

@@ -25,6 +25,8 @@ export interface RendererChartCommonProps<
   renderer: ChartRenderer<NoInfer<TDatum>, NoInfer<TXValue>, NoInfer<TYValue>>
   ariaLabel: string
   ariaDescription?: string
+  ariaRoleDescription?: string
+  locale?: string
   height?: number
   aspectRatio?: number
   width?: number

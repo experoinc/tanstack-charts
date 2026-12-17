@@ -1,4 +1,10 @@
-import type { ChartScene, ChartValue, StaticChartDefinition } from './types'
+import type { ChartHostOptions } from './dom-types'
+import type {
+  ChartRuntime,
+  ChartScene,
+  ChartValue,
+  StaticChartDefinition,
+} from './types'
 
 export interface ChartAdapterLayoutOptions {
   width?: number
@@ -55,4 +61,38 @@ export function resolveChartHostTabIndex(
     definition.cursor?.mode === 'free'
     ? -1
     : tabIndex
+}
+
+export function prerenderScene<D, X extends ChartValue, Y extends ChartValue>(
+  runtime: ChartRuntime<D, X, Y>,
+  options: ChartHostOptions<D, X, Y>,
+) {
+  const layout = resolveChartAdapterLayout(options)
+  const locale = options.locale?.trim()
+  return runtime.render(
+    options.definition,
+    {
+      width: layout.initialWidth,
+      height: layout.initialHeight,
+    },
+    {
+      measureText: options.measureText,
+      ...(locale ? { typography: { locale } } : {}),
+    },
+  )
+}
+
+export function chartSurfaceOptions<
+  D,
+  X extends ChartValue,
+  Y extends ChartValue,
+>(options: ChartHostOptions<D, X, Y>) {
+  return {
+    ariaLabel: options.ariaLabel,
+    ariaDescription: options.ariaDescription,
+    ariaRoleDescription: options.ariaRoleDescription,
+    className: options.className,
+    tabIndex: resolveChartHostTabIndex(options.definition, options.tabIndex),
+    idPrefix: options.idPrefix,
+  }
 }

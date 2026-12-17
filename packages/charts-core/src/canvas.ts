@@ -1,4 +1,8 @@
-import { escapeAttribute } from './markup-internal'
+import {
+  escapeAttribute,
+  renderSurfaceAriaAttributes,
+  syncSurfaceAriaAttributes,
+} from './markup-internal'
 import { mountChartRenderer } from './renderer'
 import { createChartRuntime } from './runtime'
 import { resolveFocusScene } from './focus-layer'
@@ -277,7 +281,7 @@ function createUniversalCanvasChartRenderer(
           cancelAnimation()
           backgroundAnimationActive = false
           cancelAnimation = () => {}
-          configureRoot(root, options)
+          configureRoot(root, options, nextScene.locale)
           resolver.refresh()
           const nextPixelRatio = resolvePixelRatio(
             rendererOptions.pixelRatio,
@@ -447,10 +451,7 @@ export function createLayeredChartRenderer(
       const className = options.className
         ? `ts-chart ts-chart-layers ${options.className}`
         : 'ts-chart ts-chart-layers'
-      const description = options.ariaDescription
-        ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
-        : ''
-      return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${integer(scene.width)}" data-ts-chart-height="${integer(scene.height)}" style="display:block;position:relative;width:100%;height:100%;overflow:visible">${layers
+      return `<div class="${escapeAttribute(className)}"${renderSurfaceAriaAttributes(options, scene.locale, true)} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${integer(scene.width)}" data-ts-chart-height="${integer(scene.height)}" style="display:block;position:relative;width:100%;height:100%;overflow:visible">${layers
         .map(
           (layer, index) =>
             `<div class="ts-chart-layer" data-ts-chart-layer="${index}" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">${layer.renderer.prerender(layerScene(scene, layer, index), layerOptions(options, index))}</div>`,
@@ -733,14 +734,7 @@ function configureLayerRoot(
     ? `ts-chart ts-chart-layers ${options.className}`
     : 'ts-chart ts-chart-layers'
   if (root.className !== className) root.className = className
-  setAttributeIfChanged(root, 'role', 'img')
-  setAttributeIfChanged(root, 'aria-roledescription', 'chart')
-  setAttributeIfChanged(root, 'aria-label', options.ariaLabel)
-  if (options.ariaDescription) {
-    setAttributeIfChanged(root, 'aria-description', options.ariaDescription)
-  } else if (root.hasAttribute('aria-description')) {
-    root.removeAttribute('aria-description')
-  }
+  syncSurfaceAriaAttributes(root, options, scene.locale)
   const tabIndex = options.tabIndex ?? 0
   if (root.tabIndex !== tabIndex) root.tabIndex = tabIndex
   const width = String(scene.width)
@@ -752,10 +746,6 @@ function configureLayerRoot(
   if (root.style.width !== '100%') root.style.width = '100%'
   if (root.style.height !== '100%') root.style.height = '100%'
   if (root.style.overflow !== 'visible') root.style.overflow = 'visible'
-}
-
-function setAttributeIfChanged(element: Element, name: string, value: string) {
-  if (element.getAttribute(name) !== value) element.setAttribute(name, value)
 }
 
 function sameLayerRenderers(
@@ -851,12 +841,9 @@ function renderCanvasShell(
   const className = options.className
     ? `ts-chart ts-chart-canvas ${options.className}`
     : 'ts-chart ts-chart-canvas'
-  const description = options.ariaDescription
-    ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
-    : ''
   const width = integer(scene.width)
   const height = integer(scene.height)
-  return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${width}" data-ts-chart-height="${height}" data-ts-chart-pixel-ratio="1" style="display:block;position:relative;width:100%;height:100%;overflow:visible"><canvas class="ts-chart-canvas__background" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus-under" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__scene" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__base" width="${width}" height="${height}" aria-hidden="true" style="display:none"></canvas></div>`
+  return `<div class="${escapeAttribute(className)}"${renderSurfaceAriaAttributes(options, scene.locale, true)} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${width}" data-ts-chart-height="${height}" data-ts-chart-pixel-ratio="1" style="display:block;position:relative;width:100%;height:100%;overflow:visible"><canvas class="ts-chart-canvas__background" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus-under" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__scene" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__base" width="${width}" height="${height}" aria-hidden="true" style="display:none"></canvas></div>`
 }
 
 function findOrCreateRoot(container: HTMLElement): HTMLDivElement {
@@ -893,18 +880,12 @@ function findOrCreateCanvas(
 function configureRoot(
   root: HTMLDivElement,
   options: ChartSurfaceRenderOptions,
+  locale?: string,
 ): void {
   root.className = options.className
     ? `ts-chart ts-chart-canvas ${options.className}`
     : 'ts-chart ts-chart-canvas'
-  root.setAttribute('role', 'img')
-  root.setAttribute('aria-roledescription', 'chart')
-  root.setAttribute('aria-label', options.ariaLabel)
-  if (options.ariaDescription) {
-    root.setAttribute('aria-description', options.ariaDescription)
-  } else {
-    root.removeAttribute('aria-description')
-  }
+  syncSurfaceAriaAttributes(root, options, locale)
   root.tabIndex = options.tabIndex ?? 0
   Object.assign(root.style, {
     display: 'block',

@@ -55,4 +55,6 @@ export type TransformOrder = 'ascending' | 'descending'
 export interface TransformOrderOptions<TDatum> {
   orderBy?: TransformValue<TDatum, ChartValue>
   order?: TransformOrder
+  /** Optional locale-aware string comparator (such as `new Intl.Collator(locale).compare`). */
+  collator?: (left: string, right: string) => number
 }

@@ -14,27 +14,29 @@ It also owns `focus`, `focusRing`, `cursor`, `tooltip`, `svgAnimation`, `keyboar
 
 ## Props
 
-| Prop                 | Type                                                      | Default               | Meaning                                                             |
-| -------------------- | --------------------------------------------------------- | --------------------- | ------------------------------------------------------------------- |
-| `definition`         | `ChartDefinition`                                         | Required              | Framework-neutral chart definition                                  |
-| `ariaLabel`          | `string`                                                  | Required              | Accessible chart name                                               |
-| `ariaDescription`    | `string`                                                  | None                  | Optional accessible description                                     |
-| `height`             | `number`                                                  | `320` without a ratio | Fixed CSS and scene height                                          |
-| `aspectRatio`        | `number`                                                  | None                  | Positive width-to-height ratio when height is absent                |
-| `width`              | `number`                                                  | Responsive            | Fixed CSS and scene width                                           |
-| `initialWidth`       | `number`                                                  | `640`                 | Initial and server width before responsive measurement              |
-| `tabIndex`           | `number`                                                  | `0`                   | Surface tab index; `keyboard: false` forces `-1`                    |
-| `idPrefix`           | `string`                                                  | Generated             | Prefix for renderer-owned document IDs                              |
-| `renderSvg`          | `ChartSvgRenderer<TDatum, TXValue, TYValue>`              | `renderChartSvg`      | Scene-to-SVG renderer                                               |
-| `measureText`        | `ChartTextMeasurer`                                       | Host measurer         | Guide text measurement                                              |
-| `onFocusChange`      | `(point: ChartPoint \| null) => void`                     | None                  | Primary focus callback                                              |
-| `onFocusGroupChange` | `(points: readonly ChartPoint[]) => void`                 | None                  | Grouped focus callback                                              |
-| `onSelect`           | `(point: ChartPoint \| null) => void`                     | None                  | Pointer or keyboard activation callback                             |
-| `onRender`           | `(context: ChartRenderContext) => void`                   | None                  | Default SVG, complete surface, container, and scene after rendering |
-| `renderTooltipBody`  | `(context: ChartTooltipBodyRenderContext) => JSX.Element` | None                  | Composes Solid content inside the built-in tooltip body             |
-| `class`              | `string`                                                  | None                  | Extra class on the outer `.ts-chart-host`                           |
-| `style`              | `JSX.CSSProperties`                                       | None                  | Outer host styles applied after adapter sizing                      |
-| `className`          | `string`                                                  | None                  | Extra class on the rendered chart surface                           |
+| Prop                  | Type                                                      | Default               | Meaning                                                             |
+| --------------------- | --------------------------------------------------------- | --------------------- | ------------------------------------------------------------------- |
+| `definition`          | `ChartDefinition`                                         | Required              | Framework-neutral chart definition                                  |
+| `ariaLabel`           | `string`                                                  | Required              | Accessible chart name                                               |
+| `ariaDescription`     | `string`                                                  | None                  | Optional accessible description                                     |
+| `ariaRoleDescription` | `string`                                                  | `'chart'`             | Accessible role description; `""` omits `aria-roledescription`      |
+| `locale`              | `string`                                                  | Nearest `[lang]`      | Optional BCP-47 locale for `lang` and default formatters            |
+| `height`              | `number`                                                  | `320` without a ratio | Fixed CSS and scene height                                          |
+| `aspectRatio`         | `number`                                                  | None                  | Positive width-to-height ratio when height is absent                |
+| `width`               | `number`                                                  | Responsive            | Fixed CSS and scene width                                           |
+| `initialWidth`        | `number`                                                  | `640`                 | Initial and server width before responsive measurement              |
+| `tabIndex`            | `number`                                                  | `0`                   | Surface tab index; `keyboard: false` forces `-1`                    |
+| `idPrefix`            | `string`                                                  | Generated             | Prefix for renderer-owned document IDs                              |
+| `renderSvg`           | `ChartSvgRenderer<TDatum, TXValue, TYValue>`              | `renderChartSvg`      | Scene-to-SVG renderer                                               |
+| `measureText`         | `ChartTextMeasurer`                                       | Host measurer         | Guide text measurement                                              |
+| `onFocusChange`       | `(point: ChartPoint \| null) => void`                     | None                  | Primary focus callback                                              |
+| `onFocusGroupChange`  | `(points: readonly ChartPoint[]) => void`                 | None                  | Grouped focus callback                                              |
+| `onSelect`            | `(point: ChartPoint \| null) => void`                     | None                  | Pointer or keyboard activation callback                             |
+| `onRender`            | `(context: ChartRenderContext) => void`                   | None                  | Default SVG, complete surface, container, and scene after rendering |
+| `renderTooltipBody`   | `(context: ChartTooltipBodyRenderContext) => JSX.Element` | None                  | Composes Solid content inside the built-in tooltip body             |
+| `class`               | `string`                                                  | None                  | Extra class on the outer `.ts-chart-host`                           |
+| `style`               | `JSX.CSSProperties`                                       | None                  | Outer host styles applied after adapter sizing                      |
+| `className`           | `string`                                                  | None                  | Extra class on the rendered chart surface                           |
 
 `renderTooltipBody` receives `points`, `content`, `defaultBody`, `pinned`, and
 `dismiss`. Include `defaultBody` to keep the native title, rows, formatting,

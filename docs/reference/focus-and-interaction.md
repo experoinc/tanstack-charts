@@ -706,9 +706,11 @@ their terminal event. Keyboard changes commit immediately. A cancel proposes
 the origin window.
 
 Set `keyboard: false` only when an application supplies equivalent semantic
-controls. `ariaLabel` names the plot control, `ariaDescription` can replace its
-generated instructions, `format` formats values in those instructions, and
-`onActiveChange` observes focus without moving accepted state into Charts.
+controls. `ariaLabel` names the plot control, `ariaDescription` accepts either
+a static string or a `(context: ZoomXDescriptionContext<TValue>) => string`
+callback to replace its generated instructions with localized copy, `format`
+formats values in those instructions, and `onActiveChange` observes focus
+without moving accepted state into Charts.
 
 Charts does not mutate the controlled snapshot. Keep visible-row filtering or
 clipping, y-domain policy, status, reset and recovery controls, follow-latest
@@ -717,15 +719,16 @@ render the accepted configured window but provide no zoom host control.
 
 The public zoom types are:
 
-| Type                   | Contract                                                                 |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `ZoomXValue`           | A finite `number` or valid `Date`                                        |
-| `ZoomXWindow<TValue>`  | Semantic `start` and `end` values                                        |
-| `ZoomXSource`          | Wheel, pointer, touch, or keyboard origin                                |
-| `ZoomXAction`          | Zoom, pan, or reset action                                               |
-| `ZoomXWheelActivation` | Focus, modifier-gated, or unconditional wheel capture                    |
-| `ZoomXChange<TValue>`  | Preview, commit, and cancel reason union                                 |
-| `ZoomXOptions<TValue>` | Controlled window, extent, limits, wheel, accessibility, and key options |
+| Type                              | Contract                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `ZoomXValue`                      | A finite `number` or valid `Date`                                                                      |
+| `ZoomXWindow<TValue>`             | Semantic `start` and `end` values                                                                      |
+| `ZoomXSource`                     | Wheel, pointer, touch, or keyboard origin                                                              |
+| `ZoomXAction`                     | Zoom, pan, or reset action                                                                             |
+| `ZoomXWheelActivation`            | Focus, modifier-gated, or unconditional wheel capture                                                  |
+| `ZoomXChange<TValue>`             | Preview, commit, and cancel reason union                                                               |
+| `ZoomXDescriptionContext<TValue>` | Window, formatted `startText`/`endText`, `wheelActivation`, and `keyboard` passed to `ariaDescription` |
+| `ZoomXOptions<TValue>`            | Controlled window, extent, limits, wheel, accessibility, and key options                               |
 
 ## Disabling chart-owned focus
 
@@ -781,8 +784,12 @@ returns the ordered keyboard task set.
 Import `tooltip` from `@tanstack/charts/tooltip` and place it on the definition
 for the native accessible tooltip. The default is a structured label-value
 table. Grouped focus adds a shared-axis heading and one color swatch and value
-row per series. Visible axis labels are reused. Numbers use browser locale
-formatting; dates use stable UTC ISO formatting.
+row per series. Visible axis labels are reused. Tooltip numbers use `scene.locale` when
+available and otherwise use the browser locale. Dates use UTC ISO formatting
+with the time omitted at midnight UTC. Axis tick formatting prefers an
+explicit tick formatter, then the configured scale formatter. Crosshairs reuse
+matching tick labels. Numeric axis and control fallbacks use `String`, and
+date fallbacks use the scene locale.
 
 ```ts
 interface ChartTooltipOptions<
@@ -809,25 +816,41 @@ interface ChartTooltipOptions<
     points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
     context: ChartTooltipContentContext,
   ) => string
+  groupLabel?: string
+  invalidDateText?: string
+  formatRange?: (range: {
+    readonly start: string
+    readonly end: string
+  }) => string
+  formatKeyValue?: (entry: {
+    readonly label: string
+    readonly value: string
+  }) => string
+  formatPair?: (pair: { readonly x: string; readonly y: string }) => string
   sticky?: boolean
   visibility?: 'focus' | 'pinned'
 }
 ```
 
-| Option        | Default        | Meaning                                               |
-| ------------- | -------------- | ----------------------------------------------------- |
-| `className`   | None           | Class appended after `ts-chart-tooltip`               |
-| `portal`      | None           | Optional top-layer or fixed-position transport        |
-| `items`       | Automatic x/y  | Ordered rows for a single focused point               |
-| `sort`        | `visual`       | Grouped row order                                     |
-| `anchor`      | `point`        | Preset, per-axis coordinates, or coordinate resolver  |
-| `placement`   | `auto`         | Fixed or ordered fallback box placements              |
-| `offset`      | `10`           | Scene-pixel gap between anchor and box                |
-| `content`     | Automatic rows | Returns a safe title and structured rows              |
-| `format`      | None           | Replaces content with primary-point text              |
-| `formatGroup` | None           | Replaces content with focused-group text              |
-| `sticky`      | `true`         | Enables activation-to-pin and text selection          |
-| `visibility`  | `focus`        | Shows on focus or only after activation with `pinned` |
+| Option            | Default                    | Meaning                                               |
+| ----------------- | -------------------------- | ----------------------------------------------------- |
+| `className`       | None                       | Class appended after `ts-chart-tooltip`               |
+| `portal`          | None                       | Optional top-layer or fixed-position transport        |
+| `items`           | Automatic x/y              | Ordered rows for a single focused point               |
+| `sort`            | `visual`                   | Grouped row order                                     |
+| `anchor`          | `point`                    | Preset, per-axis coordinates, or coordinate resolver  |
+| `placement`       | `auto`                     | Fixed or ordered fallback box placements              |
+| `offset`          | `10`                       | Scene-pixel gap between anchor and box                |
+| `content`         | Automatic rows             | Returns a safe title and structured rows              |
+| `format`          | None                       | Replaces content with primary-point text              |
+| `formatGroup`     | None                       | Replaces content with focused-group text              |
+| `groupLabel`      | `'Group'`                  | Fallback label for a group row                        |
+| `invalidDateText` | `'Invalid Date'`           | Fallback text for invalid `Date` values               |
+| `formatRange`     | `` `${start}–${end}` ``    | Formats interval endpoints                            |
+| `formatKeyValue`  | `` `${label}: ${value}` `` | Formats grouped titles and accessible summaries       |
+| `formatPair`      | `` `${x} · ${y}` ``        | Formats fallback x/y pairs                            |
+| `sticky`          | `true`                     | Enables activation-to-pin and text selection          |
+| `visibility`      | `focus`                    | Shows on focus or only after activation with `pinned` |
 
 Formatting precedence is `content`, `formatGroup`, `format`, then the default.
 The text formatters do not parse HTML, and newlines are preserved. `className`

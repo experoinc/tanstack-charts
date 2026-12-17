@@ -102,6 +102,8 @@ export function charts(Alpine: AlpineLike) {
             definition: options.definition,
             ariaLabel: options.ariaLabel,
             ariaDescription: options.ariaDescription,
+            ariaRoleDescription: options.ariaRoleDescription,
+            locale: options.locale,
             className: options.className,
             tabIndex: options.tabIndex,
             idPrefix: options.idPrefix ?? generatedId,

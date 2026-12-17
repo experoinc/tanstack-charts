@@ -1,3 +1,4 @@
+import { resolveTooltipSummary } from './tooltip-summary'
 import * as React from 'react'
 import type {
   ColorValue,
@@ -19,7 +20,6 @@ import type {
 } from '@tanstack/charts/types'
 import {
   createChartTooltipContent,
-  orderChartTooltipPoints,
   resolveChartTooltipAnchor,
   resolveChartTooltipPlacement,
 } from '@tanstack/charts/tooltip/model'
@@ -47,6 +47,7 @@ export interface NativeChartTooltipProps<
   width: number
   height: number
   points: readonly ChartPoint<TDatum, TXValue, TYValue>[]
+  summary?: ReturnType<typeof resolveTooltipSummary<TDatum, TXValue, TYValue>>
   pointer: ChartTooltipPosition | null
   focusSource: ChartFocusSource
   options?: ChartTooltipOptions<TDatum, TXValue, TYValue>
@@ -67,6 +68,7 @@ export function NativeChartTooltip<
   scene,
   width,
   height,
+  summary,
   points: unorderedPoints,
   pointer,
   focusSource,
@@ -78,19 +80,10 @@ export function NativeChartTooltip<
   render,
 }: NativeChartTooltipProps<TDatum, TXValue, TYValue>) {
   const [size, setSize] = React.useState({ width: 0, height: 0 })
-  const points = React.useMemo(
-    () => orderChartTooltipPoints(unorderedPoints, scene, options?.sort),
-    [options?.sort, scene, unorderedPoints],
-  )
   const point = unorderedPoints[0]
   if (!point) return null
-  const content = createChartTooltipContent(
-    points,
-    scene,
-    pinned,
-    options,
-    point,
-  )
+  const { points, content, accessibilityLabel } =
+    summary ?? resolveTooltipSummary(unorderedPoints, scene, pinned, options)
   const sceneAnchor = resolveChartTooltipAnchor(
     point,
     points,
@@ -132,7 +125,6 @@ export function NativeChartTooltip<
         defaultBody,
       })
     : defaultBody
-  const accessibilityLabel = tooltipAccessibilityLabel(content)
   const handleLayout = (event: LayoutChangeEvent) => {
     const next = event.nativeEvent.layout
     if (next.width !== size.width || next.height !== size.height) {
@@ -160,6 +152,7 @@ export type NativeChartTooltipComponent = typeof NativeChartTooltip
 export interface NativeChartTooltipExtension extends ChartTooltipExtensionToken<'react-native'> {
   readonly __chartExtensionType: 'tooltip'
   readonly __chartTooltipHost: 'react-native'
+  describeFocus?: typeof resolveTooltipSummary
   create: () => NativeChartTooltipComponent
 }
 
@@ -167,6 +160,7 @@ export const tooltip: NativeChartTooltipExtension = {
   id: 'react-native-tooltip',
   __chartExtensionType: 'tooltip',
   __chartTooltipHost: 'react-native',
+  describeFocus: resolveTooltipSummary,
   create: () => NativeChartTooltip,
 }
 
@@ -295,17 +289,6 @@ export function placeNativeTooltip(
     placement,
     offset,
   )
-}
-
-function tooltipAccessibilityLabel(content: ChartTooltipContent | string) {
-  return typeof content === 'string'
-    ? content
-    : [
-        content.title,
-        ...content.rows.map((row) => `${row.label}: ${row.value}`),
-      ]
-        .filter(Boolean)
-        .join('\n')
 }
 
 const tooltipStyle: ViewStyle = {

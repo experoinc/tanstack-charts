@@ -371,5 +371,7 @@ export type {
   SceneRect,
   SceneRule,
   SceneStyle,
+  FormattedString,
+  LocaleTag,
   StaticChartDefinition,
 } from './types'

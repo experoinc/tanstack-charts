@@ -57,17 +57,19 @@ See [Chart Definition API](../../../reference/chart-definitions.md).
 
 ## Accessibility and sizing
 
-| Prop              | Type                                            | Default                    | Meaning                                              |
-| ----------------- | ----------------------------------------------- | -------------------------- | ---------------------------------------------------- |
-| `ariaLabel`       | `string`                                        | Required                   | Accessible surface name                              |
-| `ariaDescription` | `string`                                        | None                       | Optional surface description                         |
-| `tabIndex`        | `number`                                        | `0`                        | Surface tab index while keyboard behavior is enabled |
-| `height`          | `number`                                        | `320` without aspect ratio | Fixed CSS and scene height                           |
-| `aspectRatio`     | `number`                                        | None                       | Positive width-to-height ratio when height is absent |
-| `width`           | `number`                                        | Responsive                 | Fixed CSS and scene width                            |
-| `initialWidth`    | `number`                                        | `640`                      | Initial and server width                             |
-| `class`           | `string`                                        | None                       | Extra class on the outer `ts-chart-host` element     |
-| `style`           | `Record<string, string \| number \| undefined>` | None                       | Outer host styles applied after adapter sizing       |
+| Prop                  | Type                                            | Default                    | Meaning                                                        |
+| --------------------- | ----------------------------------------------- | -------------------------- | -------------------------------------------------------------- |
+| `ariaLabel`           | `string`                                        | Required                   | Accessible surface name                                        |
+| `ariaDescription`     | `string`                                        | None                       | Optional surface description                                   |
+| `ariaRoleDescription` | `string`                                        | `'chart'`                  | Accessible role description; `""` omits `aria-roledescription` |
+| `locale`              | `string`                                        | Nearest `[lang]`           | Optional BCP-47 locale for `lang` and default formatters       |
+| `tabIndex`            | `number`                                        | `0`                        | Surface tab index while keyboard behavior is enabled           |
+| `height`              | `number`                                        | `320` without aspect ratio | Fixed CSS and scene height                                     |
+| `aspectRatio`         | `number`                                        | None                       | Positive width-to-height ratio when height is absent           |
+| `width`               | `number`                                        | Responsive                 | Fixed CSS and scene width                                      |
+| `initialWidth`        | `number`                                        | `640`                      | Initial and server width                                       |
+| `class`               | `string`                                        | None                       | Extra class on the outer `ts-chart-host` element               |
+| `style`               | `Record<string, string \| number \| undefined>` | None                       | Outer host styles applied after adapter sizing                 |
 
 See [Sizing and layout](../adapter.md#sizing-and-layout).
 

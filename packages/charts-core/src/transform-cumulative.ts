@@ -53,6 +53,7 @@ export function cumulative<
       indexes,
       options.orderBy,
       options.order,
+      options.collator,
     )
     return ordered.map((index, position) => {
       const sourceIndexes = ordered.slice(0, position + 1)

@@ -3,10 +3,7 @@ import { createChartRuntime } from './runtime'
 import { renderChartSvg } from './svg'
 import { createSvgChartRenderer } from './svg-surface'
 import { resolveChartRenderer } from './renderer'
-import {
-  resolveChartAdapterLayout,
-  resolveChartHostTabIndex,
-} from './adapter-shared'
+import { prerenderScene, chartSurfaceOptions } from './adapter-shared'
 import type { ChartAdapter } from './adapter-shared'
 import type { ChartHost, ChartHostOptions } from './dom-types'
 import type { ChartRuntime, ChartValue } from './types'
@@ -39,28 +36,14 @@ export function createChartAdapter<
 
   return {
     prerender() {
-      const layout = resolveChartAdapterLayout(options)
-      const scene = getRuntime().render(
-        options.definition,
-        {
-          width: layout.initialWidth,
-          height: layout.initialHeight,
-        },
-        { measureText: options.measureText },
-      )
+      const scene = prerenderScene(getRuntime(), options)
       const renderer = createSvgChartRenderer<TDatum, TXValue, TYValue>(
         options.renderSvg ?? renderChartSvg,
       )
-      return resolveChartRenderer(scene, renderer).prerender(scene, {
-        ariaLabel: options.ariaLabel,
-        ariaDescription: options.ariaDescription,
-        className: options.className,
-        tabIndex: resolveChartHostTabIndex(
-          options.definition,
-          options.tabIndex,
-        ),
-        idPrefix: options.idPrefix,
-      })
+      return resolveChartRenderer(scene, renderer).prerender(
+        scene,
+        chartSurfaceOptions(options),
+      )
     },
     mount(container) {
       if (host) {

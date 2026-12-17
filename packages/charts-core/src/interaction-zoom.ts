@@ -1,5 +1,7 @@
+import { syncChartLang } from './dom-lang'
 import { select } from 'd3-selection'
 import { zoom as createD3Zoom, zoomIdentity } from 'd3-zoom'
+import { formatDefaultChartValue } from './format-internal'
 import { createInteractionAxis } from './interaction-axis-internal'
 import type { InteractionAxis } from './interaction-axis-internal'
 import {
@@ -54,6 +56,16 @@ interface ZoomXChangeEvent<
   readonly action: TAction
 }
 
+export interface ZoomXDescriptionContext<
+  TValue extends ZoomXValue = ZoomXValue,
+> {
+  readonly window: ZoomXWindow<TValue>
+  readonly startText: string
+  readonly endText: string
+  readonly wheelActivation: ZoomXWheelActivation
+  readonly keyboard: boolean
+}
+
 export interface ZoomXOptions<TValue extends ZoomXValue> {
   id?: string
   window: ControlledSignal<ZoomXWindow<TValue>, ZoomXChange<TValue>>
@@ -65,7 +77,8 @@ export interface ZoomXOptions<TValue extends ZoomXValue> {
   wheelActivation?: ZoomXWheelActivation
   keyboard?: boolean
   ariaLabel?: string
-  ariaDescription?: string
+  ariaDescription?:
+    string | ((context: ZoomXDescriptionContext<TValue>) => string)
   format?: (value: TValue) => string
   onActiveChange?: (active: boolean) => void
 }
@@ -83,7 +96,8 @@ interface ZoomXControl<TValue extends ZoomXValue> extends ChartHostControl {
   readonly wheelActivation: ZoomXWheelActivation
   readonly keyboard: boolean
   readonly ariaLabel: string
-  readonly ariaDescription?: string
+  readonly ariaDescription?:
+    string | ((context: ZoomXDescriptionContext<TValue>) => string)
   readonly format: (value: TValue) => string
   readonly change: (
     value: ZoomXWindow<TValue>,
@@ -125,7 +139,7 @@ export function zoomX<TValue extends ZoomXValue>(
         start: options.extent[0],
         end: options.extent[1],
       }) as ZoomXWindow<TValue>
-      if (sameInteractionValue(axis, extent.start, extent.end)) {
+      if (axis.layoutKey(extent.start) === axis.layoutKey(extent.end)) {
         throw new TypeError('zoomX extent must contain two distinct values')
       }
       const input = normalizeInteractionRange(
@@ -149,7 +163,9 @@ export function zoomX<TValue extends ZoomXValue>(
         keyboard: options.keyboard !== false,
         ariaLabel: options.ariaLabel ?? defaultAriaLabel,
         ariaDescription: options.ariaDescription,
-        format: options.format ?? defaultFormat,
+        format:
+          options.format ??
+          ((value: TValue) => formatDefaultChartValue(value, context.locale)),
         change(value, reason) {
           options.window.onChange(cloneWindow(value), {
             reason: cloneChange(reason),
@@ -186,9 +202,11 @@ function createZoomXControl({
     overflow: 'visible',
     pointerEvents: 'none',
   })
-  hitTarget.setAttribute('fill', 'transparent')
-  hitTarget.setAttribute('pointer-events', 'all')
-  hitTarget.setAttribute('vector-effect', 'non-scaling-stroke')
+  const setTarget = (name: string, value: string) =>
+    hitTarget.setAttribute(name, value)
+  setTarget('fill', 'transparent')
+  setTarget('pointer-events', 'all')
+  setTarget('vector-effect', 'non-scaling-stroke')
   hitTarget.style.outline = 'none'
 
   const selection = select<SVGRectElement, unknown>(hitTarget)
@@ -234,30 +252,24 @@ function createZoomXControl({
   return {
     update(nextControl, nextScene) {
       const next = asZoomXControl(nextControl)
+      const interacting = gestureActive && !gestureCancelled
+      const diverged = (value: ZoomXWindow<ZoomXValue>) =>
+        !sameInteractionRange(next.axis, next.window, value)
       const gestureDiverged =
-        gestureActive &&
-        !gestureCancelled &&
-        (Boolean(
-          gestureControl &&
+        interacting &&
+        ((gestureControl &&
           (next.width !== gestureControl.width ||
-            next.height !== gestureControl.height),
-        ) ||
+            next.height !== gestureControl.height)) ||
           (gestureChanged
-            ? !gestureValue || !sameWindow(next.axis, next.window, gestureValue)
-            : Boolean(
-                control && !sameWindow(next.axis, next.window, control.window),
-              )))
+            ? !gestureValue || diverged(gestureValue)
+            : control && diverged(control.window)))
       const abortPointerGesture = gestureDiverged && gestureSource === 'pointer'
       const preserveGestureFrame =
-        gestureActive &&
-        !gestureCancelled &&
-        !gestureDiverged &&
-        gestureControl !== undefined
-      const wheelDiverged = Boolean(
-        wheelValue && !sameWindow(next.axis, next.window, wheelValue),
-      )
+        interacting && !gestureDiverged && gestureControl
+      const wheelDiverged = wheelValue && diverged(wheelValue)
       control = next
       scene = nextScene
+      syncChartLang(root, nextScene.locale)
       if (gestureDiverged) abortGesture(next.window)
       else if (gestureResyncWindow) {
         gestureResyncWindow = cloneWindow(next.window)
@@ -268,32 +280,24 @@ function createZoomXControl({
       root.setAttribute('width', '100%')
       root.setAttribute('height', '100%')
       hitTarget.dataset.chartZoomSurface = next.id
-      hitTarget.setAttribute('x', String(next.bounds.x))
-      hitTarget.setAttribute('y', String(next.bounds.y))
-      hitTarget.setAttribute('width', String(next.bounds.width))
-      hitTarget.setAttribute('height', String(next.bounds.height))
-      hitTarget.setAttribute('aria-label', next.ariaLabel)
-      hitTarget.setAttribute(
-        'aria-description',
-        next.ariaDescription ?? defaultDescription(next),
-      )
+      for (const key of ['x', 'y', 'width', 'height'] as const)
+        setTarget(key, String(next.bounds[key]))
+      setTarget('aria-label', next.ariaLabel)
+      setTarget('aria-description', zoomDescription(next))
       if (next.keyboard) {
-        hitTarget.setAttribute('role', 'application')
-        hitTarget.setAttribute('tabindex', '0')
-        hitTarget.setAttribute(
-          'aria-keyshortcuts',
-          'ArrowLeft ArrowRight + - Home Escape',
-        )
+        setTarget('role', 'application')
+        setTarget('tabindex', '0')
+        setTarget('aria-keyshortcuts', 'ArrowLeft ArrowRight + - Home Escape')
       } else {
         hitTarget.removeAttribute('role')
-        hitTarget.setAttribute('tabindex', '-1')
+        setTarget('tabindex', '-1')
         hitTarget.removeAttribute('aria-keyshortcuts')
       }
       if (!root.isConnected || root.parentElement !== container) {
         container.append(root)
       }
 
-      configureBehavior(preserveGestureFrame ? (gestureControl ?? next) : next)
+      configureBehavior(preserveGestureFrame || next)
       if (!preserveGestureFrame) syncTransform(next.window)
       if (abortPointerGesture) endMouseGesture()
       updatePresentation()
@@ -346,7 +350,7 @@ function createZoomXControl({
 
   function handleBlur() {
     if (gestureActive) cancelGesture(gestureSource)
-    else if (wheelTimer) cancelWheel('wheel')
+    else if (wheelTimer) finishWheel('cancel', 'wheel')
     setActive(false)
   }
 
@@ -380,15 +384,16 @@ function createZoomXControl({
       wheelValue = cloneWindow(control.window)
       wheelAction = action
     }
-    const delta = normalizedWheelDelta(event, vertical ? 'y' : 'x')
+    const delta =
+      rawDelta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 240 : 1)
     const next = vertical
       ? zoomWindow(control, wheelValue, anchor.x, 2 ** (delta / 240))
       : panWindow(control, wheelValue, (delta / 880) * control.bounds.width)
     lastAction = action
     updatePresentation()
-    if (!sameWindow(control.axis, next, wheelValue)) {
+    if (!sameInteractionRange(control.axis, next, wheelValue)) {
       wheelValue = cloneWindow(next)
-      emit(next, {
+      emit({
         type: 'preview',
         value: next,
         origin: wheelOrigin,
@@ -402,38 +407,14 @@ function createZoomXControl({
   }
 
   function commitWheel() {
-    if (!wheelOrigin || !wheelValue || !wheelAction) {
-      clearWheel()
-      return
-    }
-    const origin = wheelOrigin
-    const value = wheelValue
-    const action = wheelAction
-    clearWheel()
-    emit(value, {
-      type: 'commit',
-      value,
-      origin,
-      source: 'wheel',
-      action,
-    })
+    finishWheel('commit', 'wheel')
   }
-
-  function cancelWheel(source: ZoomXSource) {
-    if (!wheelOrigin || !wheelAction) {
-      clearWheel()
-      return
-    }
+  function finishWheel(type: 'commit' | 'cancel', source: ZoomXSource) {
     const origin = wheelOrigin
+    const value = type === 'commit' ? wheelValue : origin
     const action = wheelAction
     clearWheel()
-    emit(origin, {
-      type: 'cancel',
-      value: origin,
-      origin,
-      source,
-      action,
-    })
+    if (origin && value && action) emit({ type, value, origin, source, action })
   }
 
   function clearWheel() {
@@ -473,12 +454,13 @@ function createZoomXControl({
     if (touchCount(event.sourceEvent) > 1) gestureAction = 'zoom'
     const frame = gestureControl ?? control
     const next = windowFromTransform(frame, event.transform)
-    if (gestureValue && sameWindow(frame.axis, next, gestureValue)) return
+    if (gestureValue && sameInteractionRange(frame.axis, next, gestureValue))
+      return
     gestureValue = cloneWindow(next)
     gestureChanged = true
     lastAction = gestureAction
     updatePresentation()
-    emit(next, {
+    emit({
       type: 'preview',
       value: next,
       origin: gestureOrigin,
@@ -500,26 +482,16 @@ function createZoomXControl({
       resetGesture()
       return
     }
-    if (gestureChanged && gestureOrigin && gestureValue) {
-      const origin = gestureOrigin
-      const value = gestureValue
-      const source = gestureSource
-      const action = gestureAction
-      configureBehavior(control)
-      syncTransform(control.window)
-      resetGesture()
-      emit(value, {
-        type: 'commit',
-        value,
-        origin,
-        source,
-        action,
-      })
-      return
-    }
+    const origin = gestureOrigin
+    const value = gestureValue
+    const source = gestureSource
+    const action = gestureAction
+    const changed = gestureChanged
     configureBehavior(control)
     syncTransform(control.window)
     resetGesture()
+    if (changed && origin && value)
+      emit({ type: 'commit', value, origin, source, action })
   }
 
   function cancelGesture(source: ZoomXSource) {
@@ -542,7 +514,7 @@ function createZoomXControl({
     if (!gestureOrigin || cancelEmitted) return
     cancelEmitted = true
     const origin = gestureOrigin
-    emit(origin, {
+    emit({
       type: 'cancel',
       value: origin,
       origin,
@@ -580,41 +552,31 @@ function createZoomXControl({
 
   function handleKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
-      if (gestureActive) {
-        event.preventDefault()
-        event.stopPropagation()
-        cancelGesture('keyboard')
-      } else if (wheelTimer) {
-        event.preventDefault()
-        event.stopPropagation()
-        cancelWheel('keyboard')
-      }
+      if (!gestureActive && !wheelTimer) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (gestureActive) cancelGesture('keyboard')
+      else finishWheel('cancel', 'keyboard')
       return
     }
     if (!control?.keyboard) return
     let next: ZoomXWindow<ZoomXValue> | undefined
     let action: ZoomXAction | undefined
-    if (event.key === '+' || event.key === '=') {
+    const { key } = event
+    if (key === '+' || key === '=' || key === '-') {
       next = zoomWindow(
         control,
         control.window,
         control.bounds.x + control.bounds.width / 2,
-        0.5,
+        key === '-' ? 2 : 0.5,
       )
       action = 'zoom'
-    } else if (event.key === '-') {
-      next = zoomWindow(
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      next = panWindow(
         control,
         control.window,
-        control.bounds.x + control.bounds.width / 2,
-        2,
+        control.bounds.width * (key === 'ArrowLeft' ? -0.125 : 0.125),
       )
-      action = 'zoom'
-    } else if (event.key === 'ArrowLeft') {
-      next = panWindow(control, control.window, -control.bounds.width * 0.125)
-      action = 'pan'
-    } else if (event.key === 'ArrowRight') {
-      next = panWindow(control, control.window, control.bounds.width * 0.125)
       action = 'pan'
     } else if (event.key === 'Home') {
       next = cloneWindow(control.extent)
@@ -625,9 +587,9 @@ function createZoomXControl({
     event.stopPropagation()
     lastAction = action
     updatePresentation()
-    if (sameWindow(control.axis, next, control.window)) return
+    if (sameInteractionRange(control.axis, next, control.window)) return
     const origin = cloneWindow(control.window)
-    emit(next, {
+    emit({
       type: 'commit',
       value: next,
       origin,
@@ -644,31 +606,21 @@ function createZoomXControl({
   }
 
   function configureBehavior(frame: ZoomXControl<ZoomXValue>) {
+    const { x, y, width, height } = frame.bounds
+    const extent: [[number, number], [number, number]] = [
+      [x, y],
+      [x + width, y + height],
+    ]
     behavior
-      .extent([
-        [frame.bounds.x, frame.bounds.y],
-        [
-          frame.bounds.x + frame.bounds.width,
-          frame.bounds.y + frame.bounds.height,
-        ],
-      ])
-      .translateExtent([
-        [frame.bounds.x, frame.bounds.y],
-        [
-          frame.bounds.x + frame.bounds.width,
-          frame.bounds.y + frame.bounds.height,
-        ],
-      ])
-      .scaleExtent([frame.scaleExtent[0], frame.scaleExtent[1]])
+      .extent(extent)
+      .translateExtent(extent)
+      .scaleExtent([...frame.scaleExtent])
     selection.call(behavior)
     selection.on('dblclick.zoom', null)
   }
 
-  function emit(
-    value: ZoomXWindow<ZoomXValue>,
-    reason: ZoomXChange<ZoomXValue>,
-  ) {
-    control?.change(value, reason)
+  function emit(reason: ZoomXChange<ZoomXValue>) {
+    control?.change(reason.value, reason)
   }
 
   function updatePresentation() {
@@ -676,9 +628,9 @@ function createZoomXControl({
     hitTarget.dataset.zoomWheelCaptured = String(wheelCaptured)
     hitTarget.dataset.zoomLastAction = lastAction
     hitTarget.style.touchAction = active ? 'none' : 'pan-y'
-    hitTarget.setAttribute('stroke', active ? 'currentColor' : 'transparent')
-    hitTarget.setAttribute('stroke-width', '3')
-    hitTarget.setAttribute('stroke-dasharray', '6 4')
+    setTarget('stroke', active ? 'currentColor' : 'transparent')
+    setTarget('stroke-width', '3')
+    setTarget('stroke-dasharray', '6 4')
   }
 }
 
@@ -792,9 +744,7 @@ function constrainPositions<TValue extends ZoomXValue>(
   let start = direction * (first - extentStart)
   let end = direction * (second - extentStart)
   if (start > end) [start, end] = [end, start]
-  const minimumSpan = Number.isFinite(scaleExtent[1])
-    ? fullSpan / scaleExtent[1]
-    : 0
+  const minimumSpan = fullSpan / scaleExtent[1]
   const maximumSpan = fullSpan / scaleExtent[0]
   let span = Math.max(minimumSpan, Math.min(maximumSpan, end - start))
   if (!Number.isFinite(span) || span <= 0) {
@@ -831,10 +781,7 @@ function resolveScaleExtent(
   if (minimum !== 1) {
     throw new TypeError('zoomX scaleExtent must start at 1')
   }
-  if (
-    !(Number.isFinite(maximum) || maximum === Number.POSITIVE_INFINITY) ||
-    maximum < minimum
-  ) {
+  if (typeof maximum !== 'number' || !(maximum >= minimum)) {
     throw new TypeError(
       'zoomX scaleExtent maximum must be at least 1 or Infinity',
     )
@@ -846,41 +793,18 @@ function assertWindowKinds<TValue extends ZoomXValue>(
   window: ZoomXWindow<TValue>,
   extent: readonly [TValue, TValue],
 ) {
-  const values = [window.start, window.end, extent[0], extent[1]]
-  const kind = valueKind(values[0])
-  for (const value of values) {
-    if (!validValue(value) || valueKind(value) !== kind) {
+  const temporal = window.start instanceof Date
+  for (const value of [window.start, window.end, ...extent]) {
+    if (
+      temporal
+        ? !(value instanceof Date && Number.isFinite(value.getTime()))
+        : !Number.isFinite(value)
+    ) {
       throw new TypeError(
         'zoomX window and extent must use one finite numeric or temporal value type',
       )
     }
   }
-}
-
-function validValue(value: unknown): value is ZoomXValue {
-  return value instanceof Date
-    ? Number.isFinite(value.getTime())
-    : typeof value === 'number' && Number.isFinite(value)
-}
-
-function valueKind(value: unknown) {
-  return value instanceof Date ? 'date' : typeof value
-}
-
-function sameInteractionValue<TValue extends ZoomXValue>(
-  axis: InteractionAxis<TValue>,
-  left: TValue,
-  right: TValue,
-) {
-  return axis.layoutKey(left) === axis.layoutKey(right)
-}
-
-function sameWindow<TValue extends ZoomXValue>(
-  axis: InteractionAxis<TValue>,
-  left: ZoomXWindow<TValue>,
-  right: ZoomXWindow<TValue>,
-) {
-  return sameInteractionRange(axis, left, right)
 }
 
 function sameMappedWindow<TValue extends ZoomXValue>(
@@ -910,15 +834,28 @@ function cloneChange<TValue extends ZoomXValue>(
   }
 }
 
-function defaultDescription(control: ZoomXControl<ZoomXValue>) {
-  const wheelInstructions =
-    control.wheelActivation === 'modifier'
-      ? 'Hold Control or Command while using a vertical wheel to zoom or a horizontal wheel to pan.'
-      : control.wheelActivation === 'always'
-        ? 'Use a vertical wheel to zoom or a horizontal wheel to pan.'
-        : 'Focus before using a vertical wheel to zoom or a horizontal wheel to pan.'
-  const pointerInstructions = `${control.format(control.window.start)} to ${control.format(control.window.end)}. ${wheelInstructions} Drag to pan.`
-  return control.keyboard
+function zoomDescription(control: ZoomXControl<ZoomXValue>) {
+  const { ariaDescription, wheelActivation, keyboard } = control
+  if (typeof ariaDescription === 'string') return ariaDescription
+  const startText = control.format(control.window.start)
+  const endText = control.format(control.window.end)
+  if (ariaDescription)
+    return ariaDescription({
+      window: cloneWindow(control.window),
+      startText,
+      endText,
+      wheelActivation,
+      keyboard,
+    })
+
+  const wheelPrefix =
+    wheelActivation === 'modifier'
+      ? 'Hold Control or Command while using'
+      : wheelActivation === 'always'
+        ? 'Use'
+        : 'Focus before using'
+  const pointerInstructions = `${startText} to ${endText}. ${wheelPrefix} a vertical wheel to zoom or a horizontal wheel to pan. Drag to pan.`
+  return keyboard
     ? `${pointerInstructions} Use plus, minus, arrow keys, or Home.`
     : pointerInstructions
 }
@@ -949,24 +886,16 @@ function wheelInputEnabled(
   return active
 }
 
-function defaultFormat(value: ZoomXValue) {
-  return value instanceof Date ? value.toLocaleDateString() : String(value)
-}
-
-function normalizedWheelDelta(event: WheelEvent, axis: 'x' | 'y') {
-  const value = axis === 'x' ? event.deltaX : event.deltaY
-  if (event.deltaMode === 1) return value * 16
-  if (event.deltaMode === 2) return value * 240
-  return value
-}
-
-function isTouchEvent(event: unknown) {
-  return Boolean(event && typeof event === 'object' && 'touches' in event)
+function isTouchEvent(event: unknown): event is { touches: unknown } {
+  return !!event && typeof event === 'object' && 'touches' in event
 }
 
 function touchCount(event: unknown) {
-  if (!event || typeof event !== 'object' || !('touches' in event)) return 0
-  return Number((event.touches as TouchList | undefined)?.length ?? 0)
+  if (!isTouchEvent(event)) return 0
+  const touches = event.touches
+  return touches && typeof touches === 'object' && 'length' in touches
+    ? Number(touches.length)
+    : 0
 }
 
 function eventView(source: unknown): (Window & typeof globalThis) | undefined {

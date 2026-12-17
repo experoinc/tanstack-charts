@@ -1,6 +1,8 @@
+import { syncChartLang } from './dom-lang'
 import { placeTooltip } from './tooltip-position'
 import {
   createChartTooltipContent,
+  formatChartTooltipAccessibilityLabel,
   orderChartTooltipPoints,
   resolveChartTooltipAnchor,
 } from './tooltip-model'
@@ -14,12 +16,8 @@ import type {
 } from './dom-types'
 import type {
   ChartPoint,
-  ChartFocusState,
   ChartScene,
-  ChartTooltipChannelItem,
   ChartTooltipContent,
-  ChartTooltipContentContext,
-  ChartTooltipItem,
   ChartTooltipOptions,
   ChartTooltipPortalOptions,
   ChartValue,
@@ -136,6 +134,7 @@ function createTooltipExtension<
       return
     }
     const tooltipElement = ensureElement()
+    syncChartLang(tooltipElement, nextContext.scene.locale)
     syncPortal()
     const motionSnapshot = tooltipMotion?.beforePaint(tooltipElement)
     tooltipElement.style.visibility = 'hidden'
@@ -172,7 +171,11 @@ function createTooltipExtension<
       if (typeof resolvedContent === 'string') {
         paintPlainTooltip(tooltipElement, resolvedContent)
       } else {
-        paintStructuredTooltip(tooltipElement, resolvedContent)
+        paintStructuredTooltip(
+          tooltipElement,
+          resolvedContent,
+          options.formatKeyValue,
+        )
       }
     }
     configureTooltipSemantics(
@@ -324,7 +327,11 @@ function createTooltipExtension<
       tooltipElement.replaceChildren(bodyElement)
     }
     bodyElement.toggleAttribute('inert', !pinned)
-    setTooltipContentAccessibility(tooltipElement, content)
+    setTooltipContentAccessibility(
+      tooltipElement,
+      content,
+      options.formatKeyValue,
+    )
     const changed =
       bodyDirty ||
       !bodyVisible ||
@@ -484,265 +491,6 @@ function createTooltip(document: Document) {
   return tooltipElement
 }
 
-function createTooltipContentContext(
-  scene: ChartScene,
-  pinned: boolean,
-  options?: ChartTooltipOptions<any, any, any>,
-): ChartTooltipContentContext {
-  const x = findTooltipChannelItem(options?.items, 'x')
-  const y = findTooltipChannelItem(options?.items, 'y')
-  return {
-    pinned,
-    xLabel: x?.label ?? findSceneLabel(scene, 'x-label') ?? 'x',
-    yLabel: y?.label ?? findSceneLabel(scene, 'y-label') ?? 'y',
-    formatX: formatValue,
-    formatY: formatValue,
-  }
-}
-
-function defaultTooltipContent(
-  points: readonly ChartPoint[],
-  scene: ChartScene,
-  options: ChartTooltipOptions<any, any, any> | undefined,
-  context: ChartTooltipContentContext,
-): ChartTooltipContent {
-  const point = points[0]
-  if (!point) return { rows: [] }
-  const x = findTooltipChannelItem(options?.items, 'x')
-  const y = findTooltipChannelItem(options?.items, 'y')
-  const group = findTooltipChannelItem(options?.items, 'group')
-  const sharedX =
-    points.length > 1 &&
-    points.every((candidate) => chartValueEqual(candidate.xValue, point.xValue))
-  const sharedY =
-    points.length > 1 &&
-    points.every((candidate) => chartValueEqual(candidate.yValue, point.yValue))
-
-  if (sharedX || sharedY) {
-    const axis = sharedX ? 'x' : 'y'
-    const axisItem = sharedX ? x : y
-    const label = axisItem?.label ?? findSceneLabel(scene, `${axis}-label`)
-    const value = formatPointAxis(point, axis, axisItem, context)
-    return {
-      title: label ? `${label}: ${value}` : value,
-      rows: points.map((candidate) => ({
-        label: formatTooltipGroup(candidate, group, context),
-        value: formatPointAxis(
-          candidate,
-          sharedX ? 'y' : 'x',
-          sharedX ? y : x,
-          context,
-        ),
-        color: candidate.color,
-      })),
-    }
-  }
-
-  if (points.length > 1) {
-    return {
-      rows: points.map((candidate) => ({
-        label: formatTooltipGroup(candidate, group, context),
-        value: `${formatPointAxis(candidate, 'x', x, context)} · ${formatPointAxis(candidate, 'y', y, context)}`,
-        color: candidate.color,
-      })),
-    }
-  }
-
-  const items = options?.items
-  return {
-    title:
-      point.group == null || items?.some(isTooltipGroupItem)
-        ? undefined
-        : formatTooltipGroup(point, group, context),
-    color:
-      point.group == null || items?.some(isTooltipGroupItem)
-        ? undefined
-        : point.color,
-    rows: items
-      ? tooltipItemRows(point, items, context)
-      : [
-          {
-            label: context.xLabel,
-            value: formatPointAxis(point, 'x', x, context),
-          },
-          {
-            label: context.yLabel,
-            value: formatPointAxis(point, 'y', y, context),
-          },
-        ],
-  }
-}
-
-function orderTooltipPoints<
-  TDatum,
-  TXValue extends ChartValue,
-  TYValue extends ChartValue,
->(
-  points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
-  scene: ChartScene<TDatum, TXValue, TYValue>,
-  sort: ChartTooltipOptions<TDatum, TXValue, TYValue>['sort'],
-) {
-  if (sort === 'focus') return [...points]
-  if (typeof sort === 'function') return [...points].sort(sort)
-  if (sort !== 'color-domain') {
-    const first = points[0]
-    const sharedX =
-      first !== undefined &&
-      points.every((point) => chartValueEqual(point.xValue, first.xValue))
-    const sharedY =
-      first !== undefined &&
-      points.every((point) => chartValueEqual(point.yValue, first.yValue))
-    return [...points].sort((left, right) =>
-      sharedY && !sharedX
-        ? left.x - right.x || left.y - right.y
-        : left.y - right.y || left.x - right.x,
-    )
-  }
-  return [...points].sort(
-    (left, right) =>
-      colorOrder(scene, left.group) - colorOrder(scene, right.group),
-  )
-}
-
-function colorOrder(scene: ChartScene, group: ChartPoint['group']) {
-  const index = group == null ? -1 : scene.colors.domain.indexOf(group)
-  return index < 0 ? Number.MAX_SAFE_INTEGER : index
-}
-
-function tooltipItemRows(
-  point: ChartPoint,
-  items: readonly ChartTooltipItem<any, any, any>[],
-  context: ChartTooltipContentContext,
-) {
-  return items.flatMap((item) => {
-    if (typeof item === 'string') {
-      if (item === 'group') {
-        return [
-          {
-            label: 'Group',
-            value: point.groupLabel,
-            color: point.color,
-          },
-        ]
-      }
-      return [
-        {
-          label: item === 'x' ? context.xLabel : context.yLabel,
-          value: formatPointAxis(point, item, undefined, context),
-        },
-      ]
-    }
-    if ('channel' in item) {
-      const text = item.text?.(point, context)
-      if (item.text && text == null) return []
-      if (item.channel === 'group') {
-        return [
-          {
-            label: item.label ?? 'Group',
-            value: text ?? point.groupLabel,
-            color: point.color,
-          },
-        ]
-      }
-      return [
-        {
-          label:
-            item.label ??
-            (item.channel === 'x' ? context.xLabel : context.yLabel),
-          value:
-            text ?? formatPointAxis(point, item.channel, undefined, context),
-        },
-      ]
-    }
-    if ('field' in item) {
-      const value = (point.datum as Record<string, ChartValue | null>)[
-        item.field
-      ]
-      if (value == null) return []
-      const text = item.text?.(point, context)
-      if (item.text && text == null) return []
-      return [
-        {
-          label: item.label ?? item.field,
-          value: text ?? formatValue(value),
-        },
-      ]
-    }
-    const value = item.text(point, context)
-    return value == null ? [] : [{ label: item.label ?? item.id, value }]
-  })
-}
-
-function findTooltipChannelItem(
-  items: readonly ChartTooltipItem<any, any, any>[] | undefined,
-  channel: 'x' | 'y' | 'group',
-): ChartTooltipChannelItem<any, any, any> | undefined {
-  const item = items?.find(
-    (candidate) => tooltipItemChannel(candidate) === channel,
-  )
-  return typeof item === 'object' && 'channel' in item
-    ? (item as ChartTooltipChannelItem<any, any, any>)
-    : undefined
-}
-
-function tooltipItemChannel(item: ChartTooltipItem<any, any, any>) {
-  return typeof item === 'string'
-    ? item
-    : 'channel' in item
-      ? item.channel
-      : undefined
-}
-
-function isTooltipGroupItem(item: ChartTooltipItem<any, any, any>) {
-  return tooltipItemChannel(item) === 'group'
-}
-
-function formatTooltipGroup(
-  point: ChartPoint,
-  item: ChartTooltipChannelItem<any, any, any> | undefined,
-  context: ChartTooltipContentContext,
-) {
-  return item?.text?.(point, context) ?? point.groupLabel
-}
-
-function formatPointAxis(
-  point: ChartPoint,
-  axis: 'x' | 'y',
-  item: ChartTooltipChannelItem<any, any, any> | undefined,
-  context: ChartTooltipContentContext,
-) {
-  const itemText = item?.text?.(point, context)
-  if (itemText != null) return itemText
-  const start = axis === 'x' ? point.x1Value : point.y1Value
-  const end = axis === 'x' ? point.x2Value : point.y2Value
-  const interval = axis === 'x' ? point.xInterval : point.yInterval
-  if (
-    interval === 'difference' &&
-    typeof start === 'number' &&
-    typeof end === 'number'
-  ) {
-    return formatValue(end - start)
-  }
-  if (
-    interval === 'range' &&
-    start !== undefined &&
-    end !== undefined &&
-    !chartValueEqual(start, end)
-  ) {
-    return `${formatValue(start)}–${formatValue(end)}`
-  }
-  return formatValue(axis === 'x' ? point.xValue : point.yValue)
-}
-
-function findSceneLabel(scene: ChartScene, key: string) {
-  const axes = scene.nodes.find(
-    (node) => node.kind === 'group' && node.key === 'axes',
-  )
-  if (axes?.kind !== 'group') return undefined
-  const label = axes.children.find((node) => node.key === key)
-  return label?.kind === 'label' ? label.text : undefined
-}
-
 function paintPlainTooltip(tooltipElement: HTMLElement, text: string) {
   setTooltipContentAccessibility(tooltipElement, text)
   tooltipElement.textContent = text
@@ -751,6 +499,7 @@ function paintPlainTooltip(tooltipElement: HTMLElement, text: string) {
 function paintStructuredTooltip(
   tooltipElement: HTMLElement,
   content: ChartTooltipContent,
+  formatKeyValue?: ChartTooltipOptions['formatKeyValue'],
 ) {
   const document = tooltipElement.ownerDocument
   const children: HTMLElement[] = []
@@ -798,12 +547,13 @@ function paintStructuredTooltip(
     children.push(rows)
   }
   tooltipElement.replaceChildren(...children)
-  setTooltipContentAccessibility(tooltipElement, content)
+  setTooltipContentAccessibility(tooltipElement, content, formatKeyValue)
 }
 
 function setTooltipContentAccessibility(
   tooltipElement: HTMLElement,
   content: ChartTooltipContent | string,
+  formatKeyValue?: ChartTooltipOptions['formatKeyValue'],
 ) {
   if (typeof content === 'string') {
     tooltipElement.removeAttribute('aria-label')
@@ -813,9 +563,7 @@ function setTooltipContentAccessibility(
   tooltipElement.style.whiteSpace = 'normal'
   tooltipElement.setAttribute(
     'aria-label',
-    [content.title, ...content.rows.map((row) => `${row.label}: ${row.value}`)]
-      .filter(Boolean)
-      .join('\n'),
+    formatChartTooltipAccessibilityLabel(content, formatKeyValue),
   )
 }
 
@@ -847,128 +595,6 @@ function createTooltipSwatch(document: Document, color: string) {
     'display:block;width:.55rem;height:.55rem;border-radius:.15rem;box-shadow:inset 0 0 0 1px rgb(0 0 0/.12)'
   swatch.style.background = color
   return swatch
-}
-
-function formatValue(value: ChartValue) {
-  return value instanceof Date
-    ? Number.isNaN(+value)
-      ? 'Invalid Date'
-      : value.toISOString().replace('T00:00:00.000Z', '')
-    : typeof value === 'number'
-      ? value.toLocaleString()
-      : String(value)
-}
-
-function resolveTooltipAnchor(
-  point: ChartPoint,
-  points: readonly ChartPoint[],
-  scene: ChartScene,
-  pointer: { x: number; y: number } | null,
-  options?: ChartTooltipOptions<any, any, any>,
-  focus: ChartFocusState = {
-    primary: point,
-    group: points,
-    source: 'programmatic' as const,
-    pinned: false,
-  },
-): { x: number; y: number } {
-  const fallback = { x: point.x, y: point.y }
-  const anchor = options?.anchor ?? 'point'
-  if (anchor === 'point') return fallback
-  if (anchor === 'pointer') return pointer ?? fallback
-  if (anchor === 'group-center') {
-    let x1 = point.x
-    let x2 = point.x
-    let y1 = point.y
-    let y2 = point.y
-    for (const candidate of points) {
-      x1 = Math.min(x1, candidate.x)
-      x2 = Math.max(x2, candidate.x)
-      y1 = Math.min(y1, candidate.y)
-      y2 = Math.max(y2, candidate.y)
-    }
-    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }
-  }
-  if (typeof anchor === 'object') {
-    return {
-      x: resolveTooltipCoordinate(
-        'x',
-        anchor.x,
-        point,
-        points,
-        scene,
-        pointer,
-        fallback.x,
-      ),
-      y: resolveTooltipCoordinate(
-        'y',
-        anchor.y,
-        point,
-        points,
-        scene,
-        pointer,
-        fallback.y,
-      ),
-    }
-  }
-  const resolved = anchor(points, {
-    focus,
-    pointer,
-    plot: scene.chart,
-    surface: { width: scene.width, height: scene.height },
-    scales: scene.scales,
-  })
-  return resolved && Number.isFinite(resolved.x) && Number.isFinite(resolved.y)
-    ? resolved
-    : fallback
-}
-
-function resolveTooltipCoordinate(
-  axis: 'x' | 'y',
-  source: string,
-  point: ChartPoint,
-  points: readonly ChartPoint[],
-  scene: ChartScene,
-  pointer: { x: number; y: number } | null,
-  fallback: number,
-): number {
-  if (source === 'point') return axis === 'x' ? point.x : point.y
-  if (source === 'pointer') return pointer?.[axis] ?? fallback
-  if (source === 'value') {
-    const value = axis === 'x' ? point.xValue : point.yValue
-    const scale = scene.scales[axis]
-    const position = (scale?.viewport?.map ?? scale?.map)?.(value)
-    return position !== undefined && Number.isFinite(position)
-      ? position
-      : fallback
-  }
-  if (source === 'group-center') {
-    let minimum = axis === 'x' ? point.x : point.y
-    let maximum = minimum
-    for (const candidate of points) {
-      const position = axis === 'x' ? candidate.x : candidate.y
-      minimum = Math.min(minimum, position)
-      maximum = Math.max(maximum, position)
-    }
-    return (minimum + maximum) / 2
-  }
-  const plot = scene.chart
-  if (axis === 'x') {
-    if (source === 'plot-left') return plot.x
-    if (source === 'plot-center') return plot.x + plot.width / 2
-    if (source === 'plot-right') return plot.x + plot.width
-  } else {
-    if (source === 'plot-top') return plot.y
-    if (source === 'plot-center') return plot.y + plot.height / 2
-    if (source === 'plot-bottom') return plot.y + plot.height
-  }
-  return fallback
-}
-
-function chartValueEqual(left: ChartValue, right: ChartValue) {
-  return left instanceof Date && right instanceof Date
-    ? left.getTime() === right.getTime()
-    : left === right
 }
 
 function tooltipDelay(value: number | undefined) {

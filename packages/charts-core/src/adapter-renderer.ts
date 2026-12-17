@@ -1,9 +1,6 @@
 import { mountChartRenderer, resolveChartRenderer } from './renderer'
 import { createChartRuntime } from './runtime'
-import {
-  resolveChartAdapterLayout,
-  resolveChartHostTabIndex,
-} from './adapter-shared'
+import { prerenderScene, chartSurfaceOptions } from './adapter-shared'
 import type { ChartAdapter } from './adapter-shared'
 import type { ChartRendererHost, ChartRendererHostOptions } from './dom-types'
 import type { ChartRuntime, ChartValue } from './types'
@@ -29,25 +26,11 @@ export function createChartRendererAdapter<
 
   return {
     prerender() {
-      const layout = resolveChartAdapterLayout(options)
-      const scene = getRuntime().render(
-        options.definition,
-        {
-          width: layout.initialWidth,
-          height: layout.initialHeight,
-        },
-        { measureText: options.measureText },
+      const scene = prerenderScene(getRuntime(), options)
+      return resolveChartRenderer(scene, options.renderer).prerender(
+        scene,
+        chartSurfaceOptions(options),
       )
-      return resolveChartRenderer(scene, options.renderer).prerender(scene, {
-        ariaLabel: options.ariaLabel,
-        ariaDescription: options.ariaDescription,
-        className: options.className,
-        tabIndex: resolveChartHostTabIndex(
-          options.definition,
-          options.tabIndex,
-        ),
-        idPrefix: options.idPrefix,
-      })
     },
     mount(container) {
       if (host) {

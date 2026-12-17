@@ -9,6 +9,8 @@ import type {
   CreateDotLayoutOptions as RootCreateDotLayoutOptions,
   DotLayout as RootDotLayout,
   DotLayoutResolveContext as RootDotLayoutResolveContext,
+  FormattedString as RootFormattedString,
+  LocaleTag as RootLocaleTag,
 } from '@tanstack/charts'
 import type {
   ChartGradient as UniversalChartGradient,
@@ -19,8 +21,16 @@ import type {
   CreateDotLayoutOptions as UniversalCreateDotLayoutOptions,
   DotLayout as UniversalDotLayout,
   DotLayoutResolveContext as UniversalDotLayoutResolveContext,
+  FormattedString as UniversalFormattedString,
+  LocaleTag as UniversalLocaleTag,
 } from '@tanstack/charts/universal'
 import type {
+  FormattedString as FormatFormattedString,
+  LocaleTag as FormatLocaleTag,
+} from '@tanstack/charts/format'
+import type {
+  FormattedString as TypesFormattedString,
+  LocaleTag as TypesLocaleTag,
   ChartGradient as TypesChartGradient,
   ChartGradientBase as TypesChartGradientBase,
   ChartLinearGradient as TypesChartLinearGradient,
@@ -729,5 +739,33 @@ describe('public package exports', () => {
     expect(universal).toHaveProperty('d3AreaXCurve')
     expect(shape).toHaveProperty('d3Curve')
     expect(areaX).toHaveProperty('d3AreaXCurve')
+  })
+
+  it('keeps FormattedString helpers on the optional format subpath while sharing brand types', async () => {
+    expectTypeOf<TypesFormattedString>().toEqualTypeOf<FormatFormattedString>()
+    expectTypeOf<TypesLocaleTag>().toEqualTypeOf<FormatLocaleTag>()
+    expectTypeOf<RootFormattedString>().toEqualTypeOf<FormatFormattedString>()
+    expectTypeOf<UniversalFormattedString>().toEqualTypeOf<FormatFormattedString>()
+    expectTypeOf<RootLocaleTag>().toEqualTypeOf<FormatLocaleTag>()
+    expectTypeOf<UniversalLocaleTag>().toEqualTypeOf<FormatLocaleTag>()
+
+    const [root, universal, formatModule] = await Promise.all([
+      import('@tanstack/charts'),
+      import('@tanstack/charts/universal'),
+      import('@tanstack/charts/format'),
+    ])
+
+    for (const name of [
+      'collectChartLabels',
+      'createCollator',
+      'createDateFormatter',
+      'createNumberFormatter',
+      'formattedString',
+      'localeTag',
+    ]) {
+      expect(root).not.toHaveProperty(name)
+      expect(universal).not.toHaveProperty(name)
+      expect(formatModule).toHaveProperty(name)
+    }
   })
 })
