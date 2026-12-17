@@ -359,6 +359,7 @@ const nativeExternals = [
   'react-native-svg/*',
 ]
 const entries = [
+  measured('Columnar numeric marks', 'benchmarks/entries/charts-columnar.ts'),
   budgeted(
     'Granular data transform suite',
     'benchmarks/entries/charts-transform-suite.ts',

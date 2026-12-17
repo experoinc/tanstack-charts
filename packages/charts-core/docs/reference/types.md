@@ -41,6 +41,25 @@ payload takes one context object. Standard comparators, exact upstream
 protocols, paired geometry, and consumer-called service methods are explicit
 exceptions.
 
+## Numeric columns
+
+Import these types from `@tanstack/charts/columnar`. A `NumericColumn`
+provides a length and synchronous `visit(visitor, range?)`. Both adapters
+accept `NumericColumnOptions` with an optional `extent` and a `sorted` field
+of type `NumericColumnSortOrder` (`'asc'` or `'desc'`).
+The half-open `NumericColumnRange` defaults to the
+full column. A `NumericChunkVisitor` receives contiguous `NumericChunk`
+slices in order and can return `false` to stop. For local index `i`, check
+`isNumericChunkValid(chunk, i)` before reading
+`chunk.values[chunk.valueOffset + i]`. The original index is `chunk.start + i`.
+
+`numericBuffer` accepts a `NumericTypedArray` or readonly number array.
+`arrowNumericColumn` accepts an `ArrowNumericVectorLike` whose data consists
+of `ArrowNumericChunkLike` buffers. The three mark options types are
+`ColumnarLineYOptions`, `ColumnarAreaYOptions`, and `ColumnarDotOptions`.
+Their interaction points carry a `ColumnarDatum` with `index`, `x`, `y`,
+and, for areas, `y0`.
+
 ## Values and channels
 
 ```ts

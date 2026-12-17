@@ -187,6 +187,14 @@ Numeric and 2D bins intentionally use `d3-array`; row stacking uses `d3-shape`;
 grouping, calendar bins, windows, cumulative values, ranks, normalization,
 selection, and advanced reducers do not retain either dependency.
 
+## Keep numeric inputs in columns
+
+Import the [numeric adapters and marks](./large-data.md#draw-numeric-columns-directly)
+from `@tanstack/charts/columnar`. The adapter reads Arrow JS buffers directly
+without importing Apache Arrow. The marks allocate scene geometry for the
+rendered range. Set `interactive: false` to skip per-observation interaction
+points and their data objects when focus and tooltips are unnecessary.
+
 ## Add D3 by capability
 
 Start with compact scales, then import a granular D3 module when its full

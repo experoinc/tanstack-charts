@@ -122,6 +122,7 @@
     "./band": "./src/band.ts",
     "./box": "./src/box.ts",
     "./canvas": "./src/canvas.ts",
+    "./columnar": "./src/columnar.ts",
     "./layers": "./src/layers.ts",
     "./crosshair": "./src/crosshair.ts",
     "./cursor": "./src/cursor-public.ts",
@@ -276,6 +277,10 @@
       "./box": {
         "types": "./dist/box.d.ts",
         "import": "./dist/box.js"
+      },
+      "./columnar": {
+        "types": "./dist/columnar.d.ts",
+        "import": "./dist/columnar.js"
       },
       "./canvas": {
         "types": "./dist/canvas.d.ts",

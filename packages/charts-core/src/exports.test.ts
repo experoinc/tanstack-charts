@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
+import type { NumericColumnOptions } from '@tanstack/charts/columnar'
 import packageJson from '../package.json'
 import type {
   ChartGradient as RootChartGradient,
@@ -43,6 +44,32 @@ const specializedLoaderSpecifiers = new Set([
 ])
 
 describe('public package exports', () => {
+  it('isolates numeric columns on their own subpath', async () => {
+    const [root, universal, columnar] = await Promise.all([
+      import('@tanstack/charts'),
+      import('@tanstack/charts/universal'),
+      import('@tanstack/charts/columnar'),
+    ])
+    expectTypeOf(columnar.numericBuffer)
+      .parameter(1)
+      .toEqualTypeOf<NumericColumnOptions | undefined>()
+    expectTypeOf(columnar.arrowNumericColumn)
+      .parameter(1)
+      .toEqualTypeOf<NumericColumnOptions | undefined>()
+    expect(Object.keys(columnar).sort()).toEqual([
+      'arrowNumericColumn',
+      'columnarAreaY',
+      'columnarDot',
+      'columnarLineY',
+      'isNumericChunkValid',
+      'numericBuffer',
+    ])
+    for (const name of Object.keys(columnar)) {
+      expect(root).not.toHaveProperty(name)
+      expect(universal).not.toHaveProperty(name)
+    }
+  })
+
   it('keeps public dot-layout types aligned across authoring barrels', () => {
     expectTypeOf<UniversalCreateDotLayoutOptions<'y', 'row'>>().toEqualTypeOf<
       RootCreateDotLayoutOptions<'y', 'row'>

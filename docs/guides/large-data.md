@@ -16,6 +16,41 @@ Ask:
 Raw output is correct only while independently rendering every observation is
 both meaningful and affordable.
 
+## Draw numeric columns directly
+
+When the source already stores each measure in a separate buffer, keep the
+buffers and pass columns to the mark. For example, a static trace can use a
+sorted time column and a known signal range.
+
+```ts
+import { columnarLineY, numericBuffer } from '@tanstack/charts/columnar'
+
+const x = numericBuffer(new Float64Array([10, 20, 30, 40]), {
+  sorted: 'asc',
+  extent: [10, 40],
+})
+const y = numericBuffer(new Float32Array([2, 5, 1, 4]), { extent: [1, 5] })
+const trace = columnarLineY({ x, y, interactive: false })
+```
+
+Omit `x` to use row indices. All supplied columns must have the same length.
+For `columnarAreaY`, set `y0` to a number or a baseline column (default zero).
+For `columnarDot`, set `r` to a radius or a column of radii (default 3.5).
+Nulls and non-finite coordinates break lines and areas. Dots also skip
+invalid or negative radii.
+
+Use `arrowNumericColumn(vector)` for fixed-width numeric Apache Arrow JS
+vectors. Each chunk keeps its own values and validity bitmap. Arrow JS
+already slices the values buffer, so the offset applies only to validity
+bits. Columns may have different chunk boundaries. Keep buffers and metadata
+stable while in use and rebuild the columns when the data changes.
+
+Supply exact finite extents to skip domain scans. Set `sorted` only when the
+valid, finite x values are ordered (`'asc'` or `'desc'`). An invertible x
+viewport then limits geometry to the window plus one finite x neighbor on
+each side. Leave the hint off for curves that need more surrounding points.
+Interactive marks retain original row indices for the rendered observations.
+
 ## Count every stage
 
 Track four quantities:

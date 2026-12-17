@@ -14,6 +14,8 @@ const callbackInventory = {
   // Application callbacks: zero or one primary value, plus an optional object
   // named `context` or `options`.
   callback: [
+    ['@tanstack/charts:src/columnar.ts:NumericChunkVisitor', '$call'],
+    ['@tanstack/charts:src/columnar.ts:NumericColumn', 'visit.visitor'],
     ['@tanstack/alpine-charts:src/index.ts:ChartOptions', 'renderTooltipBody'],
     [
       '@tanstack/charts:src/canvas.ts:CanvasChartRenderer',
@@ -604,6 +606,7 @@ const callbackInventory = {
   // Consumer-called handles and lifecycle/service protocols are methods, not
   // application callbacks.
   serviceMethod: [
+    ['@tanstack/charts:src/columnar.ts:NumericColumn', 'visit'],
     [
       '@tanstack/charts:src/dom-types.ts:ChartHostControlExtensionContext',
       'setStateFocus',
