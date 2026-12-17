@@ -1,3 +1,4 @@
+import { validRadius, radiusScale } from './rect-radius-scale-internal'
 import type { RectCornerRadii } from './types'
 
 /** Resolve radii in top-left, top-right, bottom-right, bottom-left order. */
@@ -6,33 +7,13 @@ export function resolveRectCornerRadii(
   width: number,
   height: number,
 ): RectCornerRadii {
-  const [topLeft, topRight, bottomRight, bottomLeft] = cornerRadii ?? [
-    0, 0, 0, 0,
-  ]
-  const resolved: RectCornerRadii = [
-    validRadius(topLeft),
-    validRadius(topRight),
-    validRadius(bottomRight),
-    validRadius(bottomLeft),
-  ]
-  const availableWidth = finiteSize(width)
-  const availableHeight = finiteSize(height)
-  const scale = Math.min(
-    1,
-    edgeScale(availableWidth, resolved[0] + resolved[1]),
-    edgeScale(availableWidth, resolved[3] + resolved[2]),
-    edgeScale(availableHeight, resolved[0] + resolved[3]),
-    edgeScale(availableHeight, resolved[1] + resolved[2]),
-  )
-
-  return scale === 1
-    ? resolved
-    : [
-        resolved[0] * scale,
-        resolved[1] * scale,
-        resolved[2] * scale,
-        resolved[3] * scale,
-      ]
+  const [a, b, c, d] = cornerRadii ?? [0, 0, 0, 0]
+  const tl = validRadius(a),
+    tr = validRadius(b),
+    br = validRadius(c),
+    bl = validRadius(d)
+  const scale = radiusScale(width, height, tl, tr, br, bl)
+  return [tl * scale, tr * scale, br * scale, bl * scale]
 }
 
 /** Serialize a stable SVG path for a rectangle with physical corner radii. */
@@ -43,16 +24,15 @@ export function rectCornerRadiiPath(
   height: number,
   cornerRadii: RectCornerRadii,
 ): string {
-  const bounds = rectBounds(x, y, width, height)
   const [topLeft, topRight, bottomRight, bottomLeft] = resolveRectCornerRadii(
     cornerRadii,
-    bounds.width,
-    bounds.height,
+    Math.abs(width),
+    Math.abs(height),
   )
-  const left = bounds.x
-  const top = bounds.y
-  const right = left + bounds.width
-  const bottom = top + bounds.height
+  const left = Math.min(x, x + width)
+  const top = Math.min(y, y + height)
+  const right = left + Math.abs(width)
+  const bottom = top + Math.abs(height)
 
   return [
     `M${pathNumber(left + topLeft)},${pathNumber(top)}`,
@@ -66,29 +46,6 @@ export function rectCornerRadiiPath(
     `A${pathNumber(topLeft)},${pathNumber(topLeft)} 0 0 1 ${pathNumber(left + topLeft)},${pathNumber(top)}`,
     'Z',
   ].join('')
-}
-
-function validRadius(value: number): number {
-  return Number.isFinite(value) && value > 0 ? value : 0
-}
-
-function finiteSize(value: number): number {
-  return Number.isFinite(value) ? Math.abs(value) : 0
-}
-
-function edgeScale(available: number, requested: number): number {
-  return requested === 0 ? 1 : available / requested
-}
-
-function rectBounds(x: number, y: number, width: number, height: number) {
-  const right = x + width
-  const bottom = y + height
-  return {
-    x: Math.min(x, right),
-    y: Math.min(y, bottom),
-    width: Math.abs(width),
-    height: Math.abs(height),
-  }
 }
 
 function pathNumber(value: number): string {

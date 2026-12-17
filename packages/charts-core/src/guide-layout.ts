@@ -153,8 +153,8 @@ export function resolveGuideMargins(
   let bottom = inset
   let left = inset
 
-  visitLabels(axes, 0, 0, (label, translateX, translateY) => {
-    if (!label.text) return
+  visitGuides(axes, 0, 0, (label, translateX, translateY) => {
+    if (label.kind !== 'label' || !label.text) return
 
     const bounds = measureSceneLabelBounds(label, measureText)
     const boundsLeft = bounds.x + translateX
@@ -181,13 +181,13 @@ export function includeGuideStrokeMargins(
   guides: SceneGroup,
   plot: ChartBounds,
 ): void {
-  visitRules(guides, 0, 0, (rule, translateX, translateY) => {
+  visitGuides(guides, 0, 0, (rule, translateX, translateY) => {
+    if (rule.kind !== 'rule') return
     const style = rule.style
-    const extendsGeometry =
-      style?.strokeWidth !== undefined ||
-      (style?.lineCap !== undefined && style.lineCap !== 'butt')
-    if (!extendsGeometry || style?.stroke === 'none') return
-    const strokeWidth = style?.strokeWidth ?? 1
+    if (!style || style.stroke === 'none') return
+    const hasCap = style.lineCap !== undefined && style.lineCap !== 'butt'
+    if (style.strokeWidth === undefined && !hasCap) return
+    const strokeWidth = style.strokeWidth ?? 1
     if (!Number.isFinite(strokeWidth) || strokeWidth <= 0) return
     const halfWidth = strokeWidth / 2
     const x1 = rule.x1 + translateX
@@ -197,11 +197,11 @@ export function includeGuideStrokeMargins(
     const dx = x2 - x1
     const dy = y2 - y1
     const length = Math.hypot(dx, dy)
-    const unitX = length > 0 ? dx / length : 0
-    const unitY = length > 0 ? dy / length : 0
-    const cap = style?.lineCap && style.lineCap !== 'butt' ? halfWidth : 0
-    const extendX = Math.abs(unitY) * halfWidth + Math.abs(unitX) * cap
-    const extendY = Math.abs(unitX) * halfWidth + Math.abs(unitY) * cap
+    const unitX = length > 0 ? Math.abs(dx / length) : 0
+    const unitY = length > 0 ? Math.abs(dy / length) : 0
+    const cap = hasCap ? halfWidth : 0
+    const extendX = unitY * halfWidth + unitX * cap
+    const extendY = unitX * halfWidth + unitY * cap
     const left = Math.min(x1, x2) - extendX
     const right = Math.max(x1, x2) + extendX
     const top = Math.min(y1, y2) - extendY
@@ -214,47 +214,17 @@ export function includeGuideStrokeMargins(
   })
 }
 
-function visitLabels(
-  node: SceneNode,
-  translateX: number,
-  translateY: number,
-  visit: (label: SceneLabel, translateX: number, translateY: number) => void,
-): void {
-  if (node.kind === 'label') {
-    visit(node, translateX, translateY)
-    return
-  }
-
-  if (node.kind !== 'group') return
-
-  const childTranslateX = translateX + (node.translateX ?? 0)
-  const childTranslateY = translateY + (node.translateY ?? 0)
-  for (const child of node.children) {
-    visitLabels(child, childTranslateX, childTranslateY, visit)
-  }
-}
-
-function visitRules(
-  node: SceneNode,
-  translateX: number,
-  translateY: number,
-  visit: (
-    rule: Extract<SceneNode, { kind: 'rule' }>,
-    translateX: number,
-    translateY: number,
-  ) => void,
-): void {
-  if (node.kind === 'rule') {
-    visit(node, translateX, translateY)
-    return
-  }
-
-  if (node.kind !== 'group') return
-
-  const childTranslateX = translateX + (node.translateX ?? 0)
-  const childTranslateY = translateY + (node.translateY ?? 0)
-  for (const child of node.children) {
-    visitRules(child, childTranslateX, childTranslateY, visit)
+function visitGuides(
+  group: SceneGroup,
+  x: number,
+  y: number,
+  visit: (node: SceneNode, x: number, y: number) => void,
+) {
+  const dx = x + (group.translateX ?? 0)
+  const dy = y + (group.translateY ?? 0)
+  for (const child of group.children) {
+    if (child.kind === 'group') visitGuides(child, dx, dy, visit)
+    else visit(child, dx, dy)
   }
 }
 

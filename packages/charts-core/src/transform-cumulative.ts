@@ -4,16 +4,8 @@ import type {
   TransformOrderOptions,
 } from './transform'
 import type { TransformOutputRow, TransformOutputs } from './transform-reduce'
-import {
-  materializeGroups,
-  orderedIndexes,
-  toArray,
-} from './transform-internal'
-import {
-  assertTransformOutputNames,
-  prepareOutputs,
-  reducePreparedOutputs,
-} from './transform-reduce-internal'
+import { toArray } from './transform-internal'
+import { orderedTransform } from './transform-reduce-internal'
 
 export interface CumulativeOptions<
   TDatum,
@@ -41,32 +33,10 @@ export function cumulative<
   },
 ): CumulativeDatum<TDatum, TOutputs>[] {
   const data = toArray(source)
-  assertTransformOutputNames(
-    options.outputs,
-    ['source', 'sourceIndexes'],
-    'cumulative',
-  )
-  const prepared = prepareOutputs(data, options.outputs)
-  return materializeGroups(data, options.by).flatMap(({ group, indexes }) => {
-    const ordered = orderedIndexes(
-      data,
-      indexes,
-      options.orderBy,
-      options.order,
+  return orderedTransform(data, options, 'cumulative', (ordered, row) => {
+    return ordered.map(
+      (index, position) =>
+        row(index, 0, position + 1) as CumulativeDatum<TDatum, TOutputs>,
     )
-    return ordered.map((index, position) => {
-      const sourceIndexes = ordered.slice(0, position + 1)
-      return {
-        ...(data[index] as TDatum),
-        source: sourceIndexes.map((sourceIndex) => data[sourceIndex] as TDatum),
-        sourceIndexes,
-        ...reducePreparedOutputs<TDatum, TOutputs>(
-          data,
-          sourceIndexes,
-          group,
-          prepared,
-        ),
-      } as CumulativeDatum<TDatum, TOutputs>
-    })
   })
 }

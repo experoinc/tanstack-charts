@@ -75,3 +75,9 @@ describe('compact linear scale', () => {
     expectTypeOf(scale.copy()).toEqualTypeOf<LinearScale>()
   })
 })
+
+it('normalizes subnormal domains before scaling', () => {
+  const scale = scaleLinear([0, 1e-310], [0, 1])
+  expect(scale(0)).toBe(0)
+  expect(scale(1e-310)).toBe(1)
+})

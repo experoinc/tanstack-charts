@@ -5,6 +5,8 @@ import type {
   TransformValue,
 } from './transform'
 import {
+  assertLineageName,
+  isFiniteNumber,
   materializeGroups,
   toArray,
   transformValues,
@@ -37,35 +39,33 @@ export function rank<
   const data = toArray(source)
   const values = transformValues(data, options.value)
   const outputName = options.as ?? 'rank'
-  assertOutputName(outputName, 'rank')
-  const ranks = new Map<number, number>()
+  assertLineageName(outputName, 'rank')
+  const ranks: number[] = []
   for (const { indexes } of materializeGroups(data, options.by)) {
     const direction = options.order === 'ascending' ? 1 : -1
     const sorted = indexes
       .filter((index) => isFiniteNumber(values[index]))
-      .sort((left, right) => {
-        const delta = (values[left] as number) - (values[right] as number)
-        return delta === 0 ? left - right : delta * direction
-      })
+      .sort((left, right) => (values[left]! - values[right]!) * direction)
     let dense = 0
+    let competition = 0
     let previous: number | undefined
     sorted.forEach((index, position) => {
-      const value = values[index] as number
-      if (previous === undefined || value !== previous) dense += 1
-      const resolved =
+      const value = values[index]!
+      if (value !== previous) {
+        dense++
+        competition = position + 1
+        previous = value
+      }
+      ranks[index] =
         options.ties === 'ordinal'
           ? position + 1
           : options.ties === 'dense'
             ? dense
-            : previous === undefined || value !== previous
-              ? position + 1
-              : (ranks.get(sorted[position - 1] as number) as number)
-      ranks.set(index, resolved)
-      previous = value
+            : competition
     })
   }
   return data.flatMap((datum, index) => {
-    const value = ranks.get(index)
+    const value = ranks[index]
     return value === undefined
       ? []
       : [
@@ -77,14 +77,4 @@ export function rank<
           } as RankDatum<TDatum, TAs>,
         ]
   })
-}
-
-function assertOutputName(name: string, transform: string) {
-  if (name === 'source' || name === 'sourceIndexes') {
-    throw new TypeError(`${transform}: output name "${name}" is reserved`)
-  }
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
 }

@@ -4,7 +4,13 @@ import type {
   TransformValue,
   TransformValueOutput,
 } from './transform'
-import { toArray, transformKey, transformValues } from './transform-internal'
+import {
+  isChartValue,
+  isFiniteNumber,
+  toArray,
+  transformKey,
+  transformValues,
+} from './transform-internal'
 import type { ChartValue } from './types'
 
 export interface MosaicOptions<
@@ -96,11 +102,6 @@ interface PreparedMosaicRow<
   readonly value: number
 }
 
-interface OrderedCategory<TValue extends ChartValue> {
-  readonly identity: string
-  readonly value: TValue
-}
-
 interface MosaicCoordinates {
   readonly x: number
   readonly x1: number
@@ -179,14 +180,14 @@ function materializeMosaic<
   const rows = prepareRows(data, xValues, yValues, values, owner)
   const xCategories = orderedCategories(
     rows,
-    (row) => row.xValue,
+    (row) => row.xIdentity,
     options.xOrder,
     owner,
     'xOrder',
   )
   const yCategories = orderedCategories(
     rows,
-    (row) => row.yValue,
+    (row) => row.yIdentity,
     options.yOrder,
     owner,
     'yOrder',
@@ -199,24 +200,18 @@ function materializeMosaic<
   )
 
   return rows.map((row) => {
-    const position = coordinates.get(row.sourceIndex) as MosaicCoordinates
-    const derived = {
+    const { outerTotal, ...position } = coordinates.get(row.sourceIndex)!
+    return {
+      ...row.datum,
       xValue: row.xValue,
       yValue: row.yValue,
       value: row.value,
       total,
-      x: position.x,
-      x1: position.x1,
-      x2: position.x2,
-      y: position.y,
-      y1: position.y1,
-      y2: position.y2,
+      ...position,
       source: [row.datum],
       sourceIndexes: [row.sourceIndex],
+      [orientation === 'y' ? 'xTotal' : 'yTotal']: outerTotal,
     }
-    return orientation === 'y'
-      ? { ...row.datum, ...derived, xTotal: position.outerTotal }
-      : { ...row.datum, ...derived, yTotal: position.outerTotal }
   })
 }
 
@@ -251,7 +246,7 @@ function prepareRows<TDatum, TXValue, TYValue>(
     if (!isChartValue(xValue) || !isChartValue(yValue)) return
     const xIdentity = transformKey(xValue)
     const yIdentity = transformKey(yValue)
-    const pairIdentity = transformKey([xValue, yValue])
+    const pairIdentity = JSON.stringify([xIdentity, yIdentity])
     const previous = pairs.get(pairIdentity)
     if (previous !== undefined) {
       throw new TypeError(
@@ -277,15 +272,13 @@ function orderedCategories<
   TDatum,
   TXValue extends ChartValue,
   TYValue extends ChartValue,
-  TValue extends ChartValue,
 >(
   rows: readonly PreparedMosaicRow<TDatum, TXValue, TYValue>[],
-  value: (row: PreparedMosaicRow<TDatum, TXValue, TYValue>) => TValue,
+  value: (row: PreparedMosaicRow<TDatum, TXValue, TYValue>) => string,
   explicit: readonly ChartValue[] | undefined,
   owner: string,
   option: 'xOrder' | 'yOrder',
-): OrderedCategory<TValue>[] {
-  const categories: OrderedCategory<TValue>[] = []
+): string[] {
   const seen = new Set<string>()
 
   explicit?.forEach((category, index) => {
@@ -301,18 +294,10 @@ function orderedCategories<
       )
     }
     seen.add(identity)
-    categories.push({ identity, value: category as TValue })
   })
 
-  for (const row of rows) {
-    const category = value(row)
-    const identity = transformKey(category)
-    if (seen.has(identity)) continue
-    seen.add(identity)
-    categories.push({ identity, value: category })
-  }
-
-  return categories
+  for (const row of rows) seen.add(value(row))
+  return [...seen]
 }
 
 function allocateMosaic<
@@ -321,44 +306,33 @@ function allocateMosaic<
   TYValue extends ChartValue,
 >(
   rows: readonly PreparedMosaicRow<TDatum, TXValue, TYValue>[],
-  xCategories: readonly OrderedCategory<TXValue>[],
-  yCategories: readonly OrderedCategory<TYValue>[],
+  xCategories: readonly string[],
+  yCategories: readonly string[],
   orientation: MosaicOrientation,
 ): { coordinates: Map<number, MosaicCoordinates>; total: number } {
-  const outerCategories = orientation === 'y' ? xCategories : yCategories
-  const innerCategories = orientation === 'y' ? yCategories : xCategories
+  const [outerCategories, innerCategories] =
+    orientation === 'y'
+      ? [xCategories, yCategories]
+      : [yCategories, xCategories]
   const innerRank = new Map(
-    innerCategories.map((category, index) => [category.identity, index]),
+    innerCategories.map((category, index) => [category, index]),
   )
   const outerIdentity = (row: PreparedMosaicRow<TDatum, TXValue, TYValue>) =>
     orientation === 'y' ? row.xIdentity : row.yIdentity
   const innerIdentity = (row: PreparedMosaicRow<TDatum, TXValue, TYValue>) =>
     orientation === 'y' ? row.yIdentity : row.xIdentity
-  const rowsByOuter = new Map<
-    string,
-    Map<string, PreparedMosaicRow<TDatum, TXValue, TYValue>>
-  >()
-
-  for (const row of rows) {
-    const outerKey = outerIdentity(row)
-    let group = rowsByOuter.get(outerKey)
-    if (!group) {
-      group = new Map()
-      rowsByOuter.set(outerKey, group)
-    }
-    group.set(innerIdentity(row), row)
-  }
-
-  const outerRows = outerCategories.map(
-    (category) => rowsByOuter.get(category.identity) ?? new Map(),
+  // The category lists include every observed identity, plus explicit empty categories.
+  const rowsByOuter = new Map(
+    outerCategories.map((category) => {
+      const group: PreparedMosaicRow<TDatum, TXValue, TYValue>[] = []
+      return [category, group] as const
+    }),
   )
-  const rawOuterTotals = outerRows.map((group) =>
-    sumValues([...group.values()].map((row) => row.value)),
-  )
-  const outerWeights = overflowSafeGroupWeights(
-    outerRows.map((group) => [...group.values()].map((row) => row.value)),
-    rawOuterTotals,
-  )
+  for (const row of rows) rowsByOuter.get(outerIdentity(row))!.push(row)
+  const outerRows = [...rowsByOuter.values()]
+  const weights = outerRows.map((group) => group.map((row) => row.value))
+  const rawOuterTotals = weights.map(sumValues)
+  const outerWeights = overflowSafeGroupWeights(weights, rawOuterTotals)
   const outerIntervals = allocateProportionalIntervals(outerWeights)
   const total = sumValues(rows.map((row) => row.value))
   const coordinates = new Map<number, MosaicCoordinates>()
@@ -366,10 +340,10 @@ function allocateMosaic<
   outerRows.forEach((group, outerIndex) => {
     const outer = outerIntervals[outerIndex]
     if (!outer) return
-    const innerRows = [...group.values()].sort(
+    const innerRows = group.sort(
       (left, right) =>
-        (innerRank.get(innerIdentity(left)) ?? Number.MAX_SAFE_INTEGER) -
-        (innerRank.get(innerIdentity(right)) ?? Number.MAX_SAFE_INTEGER),
+        innerRank.get(innerIdentity(left))! -
+        innerRank.get(innerIdentity(right))!,
     )
     const innerIntervals = allocateProportionalIntervals(
       innerRows.map((row) => row.value),
@@ -378,30 +352,16 @@ function allocateMosaic<
     innerRows.forEach((row, innerIndex) => {
       const inner = innerIntervals[innerIndex]
       if (!inner) return
-      const outerCenter = midpoint(outer.start, outer.end)
-      const innerCenter = midpoint(inner.start, inner.end)
-      coordinates.set(
-        row.sourceIndex,
-        orientation === 'y'
-          ? {
-              x: outerCenter,
-              x1: outer.start,
-              x2: outer.end,
-              y: innerCenter,
-              y1: inner.start,
-              y2: inner.end,
-              outerTotal: rawOuterTotals[outerIndex] ?? 0,
-            }
-          : {
-              x: innerCenter,
-              x1: inner.start,
-              x2: inner.end,
-              y: outerCenter,
-              y1: outer.start,
-              y2: outer.end,
-              outerTotal: rawOuterTotals[outerIndex] ?? 0,
-            },
-      )
+      const [x, y] = orientation === 'y' ? [outer, inner] : [inner, outer]
+      coordinates.set(row.sourceIndex, {
+        x: midpoint(x.start, x.end),
+        x1: x.start,
+        x2: x.end,
+        y: midpoint(y.start, y.end),
+        y1: y.start,
+        y2: y.end,
+        outerTotal: rawOuterTotals[outerIndex] ?? 0,
+      })
     })
   })
 
@@ -429,18 +389,6 @@ function sumValues(values: readonly number[]): number {
 
 function midpoint(start: number, end: number): number {
   return start + (end - start) / 2
-}
-
-function isChartValue(value: unknown): value is ChartValue {
-  return (
-    typeof value === 'string' ||
-    isFiniteNumber(value) ||
-    (value instanceof Date && Number.isFinite(value.getTime()))
-  )
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
 }
 
 function formatCategory(value: ChartValue): string {

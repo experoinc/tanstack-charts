@@ -1,9 +1,7 @@
-import { resolveRectCornerRadii } from './renderer-rect'
+import { validRadius, radiusScale } from './rect-radius-scale-internal'
 import type { RectCornerRadii } from './types'
 
 export { rectCornerRadiiPath, resolveRectCornerRadii } from './renderer-rect'
-
-const fullTurn = Math.PI * 2
 
 export function containsRectCornerRadii(
   x: number,
@@ -14,56 +12,9 @@ export function containsRectCornerRadii(
   pointX: number,
   pointY: number,
 ): boolean {
-  const bounds = rectBounds(x, y, width, height)
-  const left = bounds.x
-  const top = bounds.y
-  const right = left + bounds.width
-  const bottom = top + bounds.height
-  if (!(
-    pointX >= left &&
-    pointX <= right &&
-    pointY >= top &&
-    pointY <= bottom
-  )) {
-    return false
-  }
-
-  const [topLeft, topRight, bottomRight, bottomLeft] = resolveRectCornerRadii(
-    cornerRadii,
-    bounds.width,
-    bounds.height,
+  return (
+    rectDistance(x, y, width, height, cornerRadii, pointX, pointY, true) === 0
   )
-  if (pointX < left + topLeft && pointY < top + topLeft) {
-    return insideCircle(pointX, pointY, left + topLeft, top + topLeft, topLeft)
-  }
-  if (pointX > right - topRight && pointY < top + topRight) {
-    return insideCircle(
-      pointX,
-      pointY,
-      right - topRight,
-      top + topRight,
-      topRight,
-    )
-  }
-  if (pointX > right - bottomRight && pointY > bottom - bottomRight) {
-    return insideCircle(
-      pointX,
-      pointY,
-      right - bottomRight,
-      bottom - bottomRight,
-      bottomRight,
-    )
-  }
-  if (pointX < left + bottomLeft && pointY > bottom - bottomLeft) {
-    return insideCircle(
-      pointX,
-      pointY,
-      left + bottomLeft,
-      bottom - bottomLeft,
-      bottomLeft,
-    )
-  }
-  return true
 }
 
 export function squaredDistanceToRectCornerRadii(
@@ -75,174 +26,79 @@ export function squaredDistanceToRectCornerRadii(
   pointX: number,
   pointY: number,
 ): number {
+  return rectDistance(x, y, width, height, cornerRadii, pointX, pointY, false)
+}
+
+function rectDistance(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  cornerRadii: RectCornerRadii,
+  pointX: number,
+  pointY: number,
+  containment: boolean,
+): number {
+  const left = Math.min(x, x + width),
+    top = Math.min(y, y + height)
+  const w = Math.abs(width),
+    h = Math.abs(height)
+  const right = left + w,
+    bottom = top + h
   if (
-    containsRectCornerRadii(x, y, width, height, cornerRadii, pointX, pointY)
-  ) {
-    return 0
-  }
-
-  const bounds = rectBounds(x, y, width, height)
-  const left = bounds.x
-  const top = bounds.y
-  const right = left + bounds.width
-  const bottom = top + bounds.height
-  const [topLeft, topRight, bottomRight, bottomLeft] = resolveRectCornerRadii(
-    cornerRadii,
-    bounds.width,
-    bounds.height,
+    containment &&
+    !(pointX >= left && pointX <= right && pointY >= top && pointY <= bottom)
   )
-
-  return Math.min(
-    squaredDistanceToSegment(
-      left + topLeft,
-      top,
-      right - topRight,
-      top,
-      pointX,
-      pointY,
-    ),
-    squaredDistanceToSegment(
-      right,
-      top + topRight,
-      right,
-      bottom - bottomRight,
-      pointX,
-      pointY,
-    ),
-    squaredDistanceToSegment(
-      right - bottomRight,
-      bottom,
-      left + bottomLeft,
-      bottom,
-      pointX,
-      pointY,
-    ),
-    squaredDistanceToSegment(
-      left,
-      bottom - bottomLeft,
-      left,
-      top + topLeft,
-      pointX,
-      pointY,
-    ),
-    squaredDistanceToArc(
-      pointX,
-      pointY,
-      left + topLeft,
-      top + topLeft,
+    return Infinity
+  const tl = validRadius(cornerRadii[0]),
+    tr = validRadius(cornerRadii[1]),
+    br = validRadius(cornerRadii[2]),
+    bl = validRadius(cornerRadii[3])
+  const scale = radiusScale(w, h, tl, tr, br, bl)
+  const topLeft = tl * scale,
+    topRight = tr * scale,
+    bottomLeft = bl * scale,
+    bottomRight = br * scale
+  // Outside a corner's tangent lines the nearest boundary is its quarter circle.
+  if (pointX < left + topLeft && pointY < top + topLeft)
+    return cornerDistance(
+      pointX - (left + topLeft),
+      pointY - (top + topLeft),
       topLeft,
-      Math.PI,
-      Math.PI * 1.5,
-    ),
-    squaredDistanceToArc(
-      pointX,
-      pointY,
-      right - topRight,
-      top + topRight,
+      containment,
+    )
+  if (pointX > right - topRight && pointY < top + topRight)
+    return cornerDistance(
+      pointX - (right - topRight),
+      pointY - (top + topRight),
       topRight,
-      Math.PI * 1.5,
-      fullTurn,
-    ),
-    squaredDistanceToArc(
-      pointX,
-      pointY,
-      right - bottomRight,
-      bottom - bottomRight,
+      containment,
+    )
+  if (pointX > right - bottomRight && pointY > bottom - bottomRight)
+    return cornerDistance(
+      pointX - (right - bottomRight),
+      pointY - (bottom - bottomRight),
       bottomRight,
-      0,
-      Math.PI * 0.5,
-    ),
-    squaredDistanceToArc(
-      pointX,
-      pointY,
-      left + bottomLeft,
-      bottom - bottomLeft,
+      containment,
+    )
+  if (pointX < left + bottomLeft && pointY > bottom - bottomLeft)
+    return cornerDistance(
+      pointX - (left + bottomLeft),
+      pointY - (bottom - bottomLeft),
       bottomLeft,
-      Math.PI * 0.5,
-      Math.PI,
-    ),
+      containment,
+    )
+  return (
+    Math.max(left - pointX, 0, pointX - right) ** 2 +
+    Math.max(top - pointY, 0, pointY - bottom) ** 2
   )
 }
-
-function rectBounds(x: number, y: number, width: number, height: number) {
-  const right = x + width
-  const bottom = y + height
-  return {
-    x: Math.min(x, right),
-    y: Math.min(y, bottom),
-    width: Math.abs(width),
-    height: Math.abs(height),
-  }
-}
-
-function insideCircle(
-  x: number,
-  y: number,
-  centerX: number,
-  centerY: number,
+function cornerDistance(
+  dx: number,
+  dy: number,
   radius: number,
-): boolean {
-  const dx = x - centerX
-  const dy = y - centerY
-  return dx * dx + dy * dy <= radius * radius
-}
-
-function squaredDistanceToArc(
-  x: number,
-  y: number,
-  centerX: number,
-  centerY: number,
-  radius: number,
-  startAngle: number,
-  endAngle: number,
-): number {
-  if (radius === 0) return squaredDistance(x, y, centerX, centerY)
-  let angle = Math.atan2(y - centerY, x - centerX)
-  if (angle < 0) angle += fullTurn
-  if (angle >= startAngle && angle <= endAngle) {
-    const centerDistance = Math.hypot(x - centerX, y - centerY)
-    return (centerDistance - radius) ** 2
-  }
-  return Math.min(
-    squaredDistance(
-      x,
-      y,
-      centerX + Math.cos(startAngle) * radius,
-      centerY + Math.sin(startAngle) * radius,
-    ),
-    squaredDistance(
-      x,
-      y,
-      centerX + Math.cos(endAngle) * radius,
-      centerY + Math.sin(endAngle) * radius,
-    ),
-  )
-}
-
-function squaredDistanceToSegment(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  x: number,
-  y: number,
-): number {
-  const dx = x2 - x1
-  const dy = y2 - y1
-  const lengthSquared = dx * dx + dy * dy
-  if (lengthSquared === 0) return squaredDistance(x, y, x1, y1)
-  const amount = Math.max(
-    0,
-    Math.min(1, ((x - x1) * dx + (y - y1) * dy) / lengthSquared),
-  )
-  return squaredDistance(x, y, x1 + amount * dx, y1 + amount * dy)
-}
-
-function squaredDistance(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  return (x1 - x2) ** 2 + (y1 - y2) ** 2
+  containment: boolean,
+) {
+  if (dx * dx + dy * dy <= radius * radius) return 0
+  return containment ? Infinity : (Math.hypot(dx, dy) - radius) ** 2
 }

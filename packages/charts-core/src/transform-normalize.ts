@@ -4,6 +4,8 @@ import type {
   TransformValue,
 } from './transform'
 import {
+  assertLineageName,
+  isFiniteNumber,
   materializeGroups,
   toArray,
   transformValues,
@@ -50,33 +52,36 @@ export function normalize<
   const data = toArray(source)
   const rawValues = transformValues(data, options.value)
   const outputName = options.as ?? 'normalized'
-  if (outputName === 'source' || outputName === 'sourceIndexes') {
-    throw new TypeError(`normalize: output name "${outputName}" is reserved`)
-  }
+  assertLineageName(outputName, 'normalize')
   const output: NormalizeDatum<TDatum, TAs>[] = []
   for (const { group, indexes } of materializeGroups(data, options.by)) {
     const validIndexes = indexes.filter((index) =>
       isFiniteNumber(rawValues[index]),
     )
     const values = validIndexes.map((index) => rawValues[index] as number)
-    const groupData = validIndexes.map((index) => data[index] as TDatum)
+
     const basis = options.basis ?? 'sum'
-    const denominator =
-      typeof basis === 'function'
-        ? basis({ values, data: groupData, indexes: validIndexes, group })
-        : resolveDenominator(values, basis)
     const minimum =
       basis === 'extent' && values.length ? Math.min(...values) : 0
+    const denominator =
+      typeof basis === 'function'
+        ? basis({
+            values,
+            data: validIndexes.map((index) => data[index]!),
+            indexes: validIndexes,
+            group,
+          })
+        : basis === 'extent'
+          ? Math.max(...values) - minimum
+          : basis === 'sum'
+            ? values.reduce((sum, value) => sum + value, 0)
+            : basis === 'max'
+              ? Math.max(...values.map(Math.abs))
+              : (values.at(basis === 'first' ? 0 : -1) ?? 0)
     for (const index of validIndexes) {
       const rawValue = rawValues[index] as number
       const normalized =
-        basis === 'extent'
-          ? denominator === 0
-            ? 0
-            : (rawValue - minimum) / denominator
-          : denominator === 0
-            ? 0
-            : rawValue / denominator
+        denominator === 0 ? 0 : (rawValue - minimum) / denominator
       output.push({
         ...(data[index] as TDatum),
         [outputName]: normalized,
@@ -86,17 +91,4 @@ export function normalize<
     }
   }
   return output
-}
-
-function resolveDenominator(values: readonly number[], basis: NormalizeBasis) {
-  if (!values.length) return 0
-  if (basis === 'sum') return values.reduce((total, value) => total + value, 0)
-  if (basis === 'max') return Math.max(...values.map(Math.abs))
-  if (basis === 'extent') return Math.max(...values) - Math.min(...values)
-  if (basis === 'first') return values[0] ?? 0
-  return values.at(-1) ?? 0
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
 }

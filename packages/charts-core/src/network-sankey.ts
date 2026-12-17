@@ -13,7 +13,7 @@ import {
   resolvedChildMarkId,
 } from './resolved-layout-child'
 import { valueKey } from './scales'
-import { transformValues } from './transform-internal'
+import { isFiniteNumber, transformValues } from './transform-internal'
 import type {
   SankeyLink as D3SankeyLink,
   SankeyNode as D3SankeyNode,
@@ -753,13 +753,13 @@ function resolvedInteger(value: number | undefined, name: string): number {
 }
 
 function assertFinite(value: unknown, name: string): asserts value is number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+  if (!isFiniteNumber(value)) {
     throw new TypeError(`sankeyDiagram: layout produced a non-finite ${name}`)
   }
 }
 
 function assertNonnegativeFinite(value: unknown, name: string) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+  if (!isFiniteNumber(value) || value < 0) {
     throw new TypeError(
       `sankeyDiagram: ${name} must be a nonnegative finite number`,
     )
@@ -773,8 +773,5 @@ function assertNonnegativeInteger(value: number, name: string) {
 }
 
 function isChartKey(value: unknown): value is ChartKey {
-  return (
-    typeof value === 'string' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  )
+  return typeof value === 'string' || isFiniteNumber(value)
 }

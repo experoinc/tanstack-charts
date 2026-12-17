@@ -1,5 +1,5 @@
 import type { TransformLineage } from './transform'
-import { toArray } from './transform-internal'
+import { assertLineageName, toArray } from './transform-internal'
 
 export type FoldField<TDatum> = Extract<keyof TDatum, string>
 
@@ -109,11 +109,8 @@ function assertFoldOptions(
     throw new TypeError('fold: output names must be distinct')
   }
 
-  for (const name of [keyName, valueName]) {
-    if (name === 'source' || name === 'sourceIndexes') {
-      throw new TypeError(`fold: output name "${name}" is reserved`)
-    }
-  }
+  assertLineageName(keyName, 'fold')
+  assertLineageName(valueName, 'fold')
 
   const seen = new Set<string>()
   for (const field of fields) {

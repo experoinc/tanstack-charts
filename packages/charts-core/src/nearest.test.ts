@@ -572,3 +572,20 @@ function expectBarUsesScenePrimitive<
   expect(rectNode.interaction?.point).toBe(point)
   expect(rectNode.interaction?.affinity).toBe(expectedAffinity)
 }
+
+it('keeps clipped rectangle distances independent of traversal order', () => {
+  const a = point('a', 5, 0),
+    b = point('b', 4, 0)
+  const nodes: SceneNode[] = [
+    rect(a, 5, 0, 10, 10),
+    {
+      kind: 'group',
+      key: 'clip',
+      clip: { x: 0, y: 4, width: 10, height: 10 },
+      children: [rect(b, 4, 0, 10, 10)],
+    },
+  ]
+  for (const order of [nodes, [...nodes].reverse()]) {
+    expect(nearestScenePoint(testScene(order, [a, b]), 0, 0, 100)).toBe(b)
+  }
+})

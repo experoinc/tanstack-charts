@@ -1,5 +1,6 @@
 import type { TransformGroupSpec, TransformValue } from './transform'
 import {
+  isFiniteNumber,
   materializeGroups,
   toArray,
   transformValues,
@@ -60,19 +61,14 @@ export function select<
         group,
       })
       const allowed = new Set(indexes)
-      if (typeof result === 'number') {
-        if (allowed.has(result)) selected.push(result)
-      } else if (result) {
-        selected.push(...result.filter((index) => allowed.has(index)))
-      }
+      for (const index of typeof result === 'number'
+        ? [result]
+        : (result ?? []))
+        if (allowed.has(index)) selected.push(index)
       continue
     }
-    if (options.select === 'first') {
-      if (indexes[0] !== undefined) selected.push(indexes[0])
-      continue
-    }
-    if (options.select === 'last') {
-      const index = indexes.at(-1)
+    if (options.select === 'first' || options.select === 'last') {
+      const index = indexes.at(options.select === 'first' ? 0 : -1)
       if (index !== undefined) selected.push(index)
       continue
     }
@@ -99,8 +95,4 @@ export function select<
   return [...new Set(selected)]
     .sort((left, right) => left - right)
     .flatMap((index) => (index in data ? [data[index] as TDatum] : []))
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
 }

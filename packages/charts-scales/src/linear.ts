@@ -30,8 +30,11 @@ export function scaleLinear(
   let clamped = false
 
   const scale = ((value: number | null | undefined) => {
-    if (value == null || !Number.isFinite(Number(value))) return undefined
-    return interpolate(Number(value), domain, range, clamped)
+    if (value == null) return undefined
+    const numeric = typeof value === 'number' ? value : Number(value)
+    return Number.isFinite(numeric)
+      ? interpolate(numeric, domain, range, clamped)
+      : undefined
   }) as LinearScale
 
   scale.domain = ((values?: Iterable<number>) => {
@@ -63,22 +66,14 @@ export function scaleLinear(
     }
   }
   scale.nice = (count = 10) => {
-    let start = domain[0]
-    let stop = domain[1]
-    let startIndex = 0
-    let stopIndex = 1
-    if (stop < start) {
-      ;[start, stop] = [stop, start]
-      ;[startIndex, stopIndex] = [stopIndex, startIndex]
-    }
+    let [start, stop] = domain
+    const reversed = stop < start
+    if (reversed) [start, stop] = [stop, start]
     let previousStep: number | undefined
     for (let remaining = 10; remaining > 0; remaining--) {
       const step = tickIncrement(start, stop, count)
       if (step === previousStep) {
-        const next: [number, number] = [...domain]
-        next[startIndex] = start
-        next[stopIndex] = stop
-        domain = next
+        domain = reversed ? [stop, start] : [start, stop]
         break
       }
       if (step > 0) {
