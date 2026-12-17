@@ -82,18 +82,21 @@ function binTime<TDatum>(
 ) {
   const data = toArray(source)
   const values = transformValues(data, options.value)
-  const valid = values.flatMap((value, index) =>
-    value instanceof Date && Number.isFinite(value.getTime())
-      ? [{ value, index }]
-      : [],
-  )
-  if (!valid.length && !options.domain) return []
-  const domainStart =
-    options.domain?.[0] ??
-    new Date(Math.min(...valid.map(({ value }) => value.getTime())))
-  const domainEnd =
-    options.domain?.[1] ??
-    new Date(Math.max(...valid.map(({ value }) => value.getTime())))
+  let first = Infinity
+  let last = -Infinity
+  if (!options.domain) {
+    for (const value of values) {
+      if (!(value instanceof Date)) continue
+      const time = value.getTime()
+      if (time < first) first = time
+      if (time > last) last = time
+    }
+    if (first === Infinity) return []
+  }
+  const [domainStart, domainEnd] = options.domain ?? [
+    new Date(first),
+    new Date(last),
+  ]
   const minimum = domainStart < domainEnd ? domainStart : domainEnd
   const maximum = domainStart < domainEnd ? domainEnd : domainStart
   const start = options.interval.floor(new Date(minimum))

@@ -1,3 +1,4 @@
+import type { ZeroBaselineScaleMark } from './scale-factory-check-internal'
 import {
   channelValues,
   createMark,
@@ -54,10 +55,12 @@ type AreaYCallOptions<
   TXChannel,
   TXScaleId extends string | undefined,
   TYScaleId extends string | undefined,
+  TY1,
 > = MarkCallOptions<
   AreaYOptions<NoInfer<TDatum>>,
   {
     x?: TXChannel
+    y1?: TY1
     xScale?: TXScaleId
     yScale?: TYScaleId
   }
@@ -65,17 +68,19 @@ type AreaYCallOptions<
 
 export function areaY<TDatum>(
   source: Iterable<TDatum>,
-): ChartMark<TDatum, number, number>
+): ChartMark<TDatum, number, number> &
+  ZeroBaselineScaleMark<undefined, undefined, 'y'>
 export function areaY<
   TDatum,
   const TXChannel extends
     Channel<NoInfer<TDatum>, ChartValue | null | undefined> | undefined = never,
   const TXScaleId extends string | undefined = undefined,
   const TYScaleId extends string | undefined = undefined,
+  const TY1 extends AreaYOptions<NoInfer<TDatum>>['y1'] = undefined,
 >(
   source: Iterable<TDatum>,
   options:
-    AreaYCallOptions<TDatum, TXChannel, TXScaleId, TYScaleId> | undefined,
+    AreaYCallOptions<TDatum, TXChannel, TXScaleId, TYScaleId, TY1> | undefined,
 ): CartesianChartMark<
   TDatum,
   MarkChannelOutput<TDatum, TXChannel, number>,
@@ -83,7 +88,8 @@ export function areaY<
   MarkChannelOutput<TDatum, TXChannel, number>,
   number,
   MarkScaleBindings<TXScaleId, TYScaleId>
->
+> &
+  ZeroBaselineScaleMark<TY1, TYScaleId, 'y'>
 export function areaY<TDatum>(
   source: Iterable<TDatum>,
   options: AreaYOptions<NoInfer<TDatum>> = {},

@@ -1,3 +1,4 @@
+import type { ClientPx } from './coordinate-spaces-internal'
 import { focusedNodeKeys, resolveFocusScene } from './focus-layer'
 import { resolveFocusGuides } from './focus-presentation'
 import { resolveMarkStateScene } from './mark-state'
@@ -1075,7 +1076,12 @@ function createMotionSvgChartRenderer<
           if (presentationPoints) publishPresentationPoints(presentationPoints)
         },
         clientToScene(currentScene, clientX, clientY) {
-          return svgClientToScene(svgElement(), currentScene, clientX, clientY)
+          return svgClientToScene(
+            svgElement(),
+            currentScene,
+            clientX as ClientPx,
+            clientY as ClientPx,
+          )
         },
         getPresentationPoints() {
           if (

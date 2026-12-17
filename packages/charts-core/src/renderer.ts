@@ -1,3 +1,4 @@
+import type { ClientPx, ScenePoint } from './coordinate-spaces-internal'
 import { createChartRuntime } from './runtime'
 import { resolveChartHostTabIndex } from './adapter-shared'
 import { createDomTextMeasurer } from './dom-text'
@@ -633,8 +634,9 @@ export function mountChartRenderer<
     if (updateTooltip) paintTooltip(point, points)
   }
 
-  const resolveClientPointer = (clientX: number, clientY: number) => {
-    const position = surface?.clientToScene?.(scene, clientX, clientY)
+  const resolveClientPointer = (clientX: ClientPx, clientY: ClientPx) => {
+    const position = surface?.clientToScene?.(scene, clientX, clientY) as
+      ScenePoint | null | undefined
     if (!position) return null
     return {
       position,
@@ -642,7 +644,10 @@ export function mountChartRenderer<
     }
   }
   const pointsAtPointer = (clientX: number, clientY: number) => {
-    const resolved = resolveClientPointer(clientX, clientY)
+    const resolved = resolveClientPointer(
+      clientX as ClientPx,
+      clientY as ClientPx,
+    )
     pointerPosition = resolved?.position ?? null
     return resolved?.points ?? []
   }
@@ -653,7 +658,10 @@ export function mountChartRenderer<
     },
     resolvePointer(clientX, clientY) {
       if (destroyed) return null
-      const resolved = resolveClientPointer(clientX, clientY)
+      const resolved = resolveClientPointer(
+        clientX as ClientPx,
+        clientY as ClientPx,
+      )
       const point = resolved?.points[0]
       return resolved && point
         ? {
@@ -713,7 +721,8 @@ export function mountChartRenderer<
   }
 
   const scenePositionAtPointer = (clientX: number, clientY: number) => {
-    const position = surface?.clientToScene?.(scene, clientX, clientY)
+    const position = surface?.clientToScene?.(scene, clientX, clientY) as
+      ScenePoint | null | undefined
     pointerPosition = position ?? null
     return position
   }

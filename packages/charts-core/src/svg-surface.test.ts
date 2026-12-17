@@ -1,5 +1,7 @@
+import type { ScenePx } from './coordinate-spaces-internal'
 import { scaleLinear } from 'd3-scale'
 import { describe, expect, it, vi } from 'vitest'
+import { sceneToClient } from './tooltip-position'
 import { crosshair } from './crosshair'
 import { dot } from './dot'
 import { lineY } from './line'
@@ -9,6 +11,20 @@ import { renderChartSvgWithResources } from './svg-resources'
 import { createSvgChartRenderer, svgChartRenderer } from './svg-surface'
 
 describe('SVG surface coordinates', () => {
+  it('maps tooltip anchors through the SVG screen transform', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const matrix = { a: 0, b: 2, c: -3, d: 0, e: 100, f: 20 }
+    Object.defineProperty(svg, 'getScreenCTM', { value: () => matrix })
+    const anchor = () =>
+      sceneToClient(svg, 200, 100, { x: 5 as ScenePx, y: 10 as ScenePx })
+    expect(anchor()).toEqual({ x: 70, y: 30 })
+    matrix.e = Infinity
+    expect(anchor()).toBeNull()
+    matrix.e = 100
+    matrix.b = 0
+    expect(anchor()).toBeNull()
+  })
+
   it('paints a configured focus ring without exposing it to accessibility', () => {
     const scene = createChartScene(
       defineChart({

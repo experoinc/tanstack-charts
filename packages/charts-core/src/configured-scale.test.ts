@@ -9,9 +9,10 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { barY } from './bar'
 import { createMark } from './mark'
-import { createChartScene, defineChart } from './scene'
+import { createChartScene, defineChart, defaultChartTheme } from './scene'
 import { lineY } from './line'
 import { ruleY } from './rule'
+import { createColorScale } from './scales'
 import { resolveScaleInput } from './scale-input'
 import type {
   ChartPositionScaleOptions,
@@ -569,9 +570,72 @@ describe('configured scales', () => {
     expect(scene.scales.y.domain).toEqual([0, 12])
   })
 
+  it.each([
+    Number.MIN_VALUE,
+    -Number.MIN_VALUE,
+    Number.MAX_VALUE,
+    -Number.MAX_VALUE,
+  ])('expands singleton log domains at %s', (value) => {
+    const position = resolveScaleInput<number>(scaleLog, {
+      values: [value],
+    }).domain()
+    const color = createColorScale(
+      [value],
+      { scale: scaleLog<string>, range: ['red', 'blue'] },
+      defaultChartTheme,
+    )
+    expect(color.domain).toEqual(position)
+    expect(position).toHaveLength(2)
+    expect(position[0]).toBeLessThan(position[1]!)
+    expect(position[0]).toBeLessThanOrEqual(value)
+    expect(position[1]).toBeGreaterThanOrEqual(value)
+    for (const endpoint of position) {
+      expect(Number.isFinite(endpoint)).toBe(true)
+      expect(Math.sign(endpoint)).toBe(Math.sign(value))
+    }
+  })
+
+  it('rejects configured log domains containing or crossing zero', () => {
+    for (const domain of [
+      [0, 10],
+      [-1, 1],
+      [1, -2, 3],
+    ]) {
+      expect(() =>
+        createChartScene(
+          defineChart({
+            marks: [lineY([1, 2])],
+            scales: {
+              x: { scale: scaleLinear },
+              y: { scale: scaleLog().domain(domain) },
+            },
+          }),
+          { width: 480, height: 260 },
+        ),
+      ).toThrow('same side of zero')
+    }
+  })
+
+  it('rejects configured log scales with implicit zero baselines', () => {
+    expect(() =>
+      createChartScene(
+        // @ts-expect-error Exercise runtime validation for a log scale with an implicit zero baseline
+        defineChart({
+          marks: [barY([12])],
+          scales: {
+            x: { scale: scaleBand<number> },
+            y: { scale: scaleLog().domain([1, 20]) },
+          },
+        }),
+        { width: 480, height: 260 },
+      ),
+    ).toThrow('implicit zero baseline')
+  })
+
   it('rejects inferred log scales with implicit zero baselines', () => {
     expect(() =>
       createChartScene(
+        // @ts-expect-error Exercise runtime validation for a log scale with an implicit zero baseline
         defineChart({
           marks: [barY([12])],
           scales: {
@@ -648,6 +712,7 @@ describe('configured scales', () => {
   it('rejects factory and channel type mismatches at runtime', () => {
     expect(() =>
       createChartScene(
+        // @ts-expect-error Exercise runtime validation for a string channel with a linear scale
         defineChart({
           marks: [
             lineY([{ category: 'Alpha', value: 3 }], {

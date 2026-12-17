@@ -1,3 +1,4 @@
+import type { ClientPx } from './coordinate-spaces-internal'
 import { reconcileChartSvg, reconcileChartSvgFragment } from './reconcile'
 import { renderChartSvg } from './svg'
 import {
@@ -128,7 +129,12 @@ export function createSvgChartRenderer<
           retargetedFocus = false
         },
         clientToScene(scene, clientX, clientY) {
-          return svgClientToScene(svgElement(), scene, clientX, clientY)
+          return svgClientToScene(
+            svgElement(),
+            scene,
+            clientX as ClientPx,
+            clientY as ClientPx,
+          )
         },
         paintFocus(focus, pointer, cursor, options) {
           if (!scene || !renderOptions) return

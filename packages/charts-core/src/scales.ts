@@ -1,4 +1,4 @@
-import { validateInferredLogDomain } from './scale-input'
+import { numericDomain } from './scale-input'
 import type {
   ChartColorScaleFactory,
   ChartColorOptions,
@@ -133,22 +133,13 @@ function inferColorDomain(
     if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) {
       return []
     }
-    validateInferredLogDomain(scale, minimum, maximum)
-    if (minimum === maximum) {
-      if (minimum === 0) {
-        maximum = 1
-      } else {
-        const offset = Math.abs(minimum) * 0.05 || 1
-        minimum -= offset
-        maximum += offset
-      }
-    }
-    if (thresholds) return [minimum, maximum]
+    const domain = numericDomain(scale, minimum, maximum)
+    if (thresholds) return domain
     const stopCount = Math.max(2, scale.domain().length, scale.range().length)
+    const [start, end] = domain
     return Array.from(
       { length: stopCount },
-      (_value, index) =>
-        minimum + ((maximum - minimum) * index) / (stopCount - 1),
+      (_value, index) => start + (end - start) * (index / (stopCount - 1)),
     )
   }
 

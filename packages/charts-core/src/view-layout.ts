@@ -145,9 +145,23 @@ export function inset<
   })
 }
 
+type DistinctPlacements<
+  TLayouts extends readonly AnyViewLayout[],
+  TSeen extends string = never,
+> = TLayouts extends readonly [
+  infer THead extends AnyViewLayout,
+  ...infer TTail extends AnyViewLayout[],
+]
+  ? string extends ViewLayoutPlaced<THead>
+    ? DistinctPlacements<TTail, TSeen>
+    : [Extract<ViewLayoutPlaced<THead>, TSeen>] extends [never]
+      ? DistinctPlacements<TTail, TSeen | ViewLayoutPlaced<THead>>
+      : { readonly 'Duplicate view placement': never }
+  : unknown
+
 /** Resolves child layouts in paint order against the same outer bounds. */
 export function layer<const TLayouts extends NonEmpty<AnyViewLayout>>(
-  ...layouts: TLayouts
+  ...layouts: TLayouts & DistinctPlacements<NoInfer<TLayouts>>
 ): ViewLayout<
   ViewLayoutPlaced<TLayouts[number]>,
   ViewLayoutReferenced<TLayouts[number]>

@@ -53,6 +53,17 @@ type DefaultBinOptions<
   outputs?: never
 }
 
+const reservedBinFields = [
+  'x',
+  'x1',
+  'x2',
+  'y',
+  'y1',
+  'y2',
+  'source',
+  'sourceIndexes',
+] as const
+
 type InferredBinOptions<
   TDatum,
   TValue extends TransformValue<TDatum, number | null | undefined>,
@@ -60,7 +71,12 @@ type InferredBinOptions<
   TOutputs extends TransformOutputs<TDatum>,
 > = BinOptionsBase<TDatum, TValue, TBy> & {
   outputs: TOutputs
-}
+} & (Extract<
+    keyof TOutputs,
+    (typeof reservedBinFields)[number] | keyof TransformGroupRow<TDatum, TBy>
+  > extends never
+    ? unknown
+    : never)
 
 export type BinXDatum<TDatum, TBy, TOutputs> = TransformLineage<TDatum> &
   TransformGroupRow<TDatum, TBy> &
@@ -159,6 +175,12 @@ function bins<TDatum>(
       }),
     }),
   )
+  const outputs = options.outputs ?? ({ value: { reduce: 'count' } } as const)
+  assertTransformOutputNames(
+    outputs,
+    [...Object.keys(groups[0]?.group ?? {}), ...reservedBinFields],
+    'bin',
+  )
   const template = createHistogram(options)(rows)
   const first = template[0]
   const last = template.at(-1)
@@ -174,22 +196,6 @@ function bins<TDatum>(
     .value((row) => row.value)
     .domain([lower, upper])
     .thresholds(thresholds)
-  const outputs = options.outputs ?? ({ value: { reduce: 'count' } } as const)
-  assertTransformOutputNames(
-    outputs,
-    [
-      ...Object.keys(groups[0]?.group ?? {}),
-      'x',
-      'x1',
-      'x2',
-      'y',
-      'y1',
-      'y2',
-      'source',
-      'sourceIndexes',
-    ],
-    'bin',
-  )
   const preparedOutputs = prepareOutputs(data, outputs)
 
   return groups.flatMap(({ group, rows: groupRows }) =>

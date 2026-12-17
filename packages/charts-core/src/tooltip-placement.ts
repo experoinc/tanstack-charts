@@ -1,10 +1,10 @@
 import type { ChartTooltipPlacement, ChartTooltipPosition } from './types'
 
-export interface TooltipBounds {
-  left: number
-  top: number
-  right: number
-  bottom: number
+export interface TooltipBounds<T extends number = number> {
+  left: T
+  top: T
+  right: T
+  bottom: T
 }
 
 export interface TooltipSize {

@@ -1,3 +1,9 @@
+import type {
+  BackingStore,
+  CanvasPx,
+  ScenePx,
+} from './coordinate-spaces-internal'
+
 export interface SerializeChartSvgOptions {
   width?: number
   height?: number
@@ -98,9 +104,10 @@ export async function renderChartImage(
     throw new Error('Chart image export requires non-zero dimensions')
   }
   const scale = Math.max(0.1, options.scale ?? 2)
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.round(width * scale)
-  canvas.height = Math.round(height * scale)
+  const canvas = document.createElement('canvas') as HTMLCanvasElement &
+    BackingStore
+  canvas.width = Math.round(width * scale) as CanvasPx
+  canvas.height = Math.round(height * scale) as CanvasPx
   const context = canvas.getContext('2d')
   if (!context) throw new Error('Canvas 2D is unavailable')
   context.scale(scale, scale)
@@ -187,7 +194,7 @@ function svgDimensions(svg: SVGSVGElement) {
 }
 
 function canvasSurfaceDimensions(surface: HTMLElement) {
-  const scene = surface.querySelector<HTMLCanvasElement>(
+  const scene = surface.querySelector<HTMLCanvasElement & BackingStore>(
     '.ts-chart-canvas__scene',
   )
   const bounds = surface.getBoundingClientRect()
@@ -196,11 +203,11 @@ function canvasSurfaceDimensions(surface: HTMLElement) {
     width:
       positiveNumber(surface.dataset.tsChartWidth) ||
       bounds.width ||
-      (scene ? scene.width / pixelRatio : 0),
+      (scene ? ((scene.width / pixelRatio) as ScenePx) : 0),
     height:
       positiveNumber(surface.dataset.tsChartHeight) ||
       bounds.height ||
-      (scene ? scene.height / pixelRatio : 0),
+      (scene ? ((scene.height / pixelRatio) as ScenePx) : 0),
   }
 }
 
@@ -278,7 +285,7 @@ function drawCanvasSurface(
   const focusUnder = surface.querySelector<HTMLCanvasElement>(
     '.ts-chart-canvas__focus-under',
   )
-  const scene = surface.querySelector<HTMLCanvasElement>(
+  const scene = surface.querySelector<HTMLCanvasElement & BackingStore>(
     '.ts-chart-canvas__scene',
   )
   if (!scene) throw new Error('Expected a Canvas chart scene layer')

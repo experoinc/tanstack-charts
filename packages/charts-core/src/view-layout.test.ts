@@ -252,6 +252,7 @@ describe('view layout utilities', () => {
 
   it('rejects duplicate, unresolved, self-referential, and cyclic placements', () => {
     expect(() =>
+      // @ts-expect-error Duplicate view placement
       resolveViewLayoutInternal(layer(fill('main'), fill('main')), {
         x: 0,
         y: 0,

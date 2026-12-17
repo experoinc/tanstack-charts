@@ -1,3 +1,4 @@
+import type { BackingStore, CanvasPx } from './coordinate-spaces-internal'
 import { escapeAttribute } from './markup-internal'
 import { mountChartRenderer } from './renderer'
 import { createChartRuntime } from './runtime'
@@ -872,10 +873,14 @@ function findOrCreateRoot(container: HTMLElement): HTMLDivElement {
 function findOrCreateCanvas(
   root: HTMLDivElement,
   className: string,
-): HTMLCanvasElement {
-  const existing = root.querySelector<HTMLCanvasElement>(`.${className}`)
+): HTMLCanvasElement & BackingStore {
+  const existing = root.querySelector<HTMLCanvasElement & BackingStore>(
+    `.${className}`,
+  )
   if (existing) return existing
-  const canvas = root.ownerDocument.createElement('canvas')
+  const canvas = root.ownerDocument.createElement(
+    'canvas',
+  ) as HTMLCanvasElement & BackingStore
   canvas.className = className
   canvas.setAttribute('aria-hidden', 'true')
   Object.assign(canvas.style, {
@@ -924,12 +929,12 @@ function resolvePixelRatio(
 }
 
 function sizeCanvas(
-  canvas: HTMLCanvasElement,
+  canvas: BackingStore,
   scene: ChartScene,
   pixelRatio: number,
 ): void {
-  const width = Math.max(1, Math.ceil(scene.width * pixelRatio))
-  const height = Math.max(1, Math.ceil(scene.height * pixelRatio))
+  const width = Math.max(1, Math.ceil(scene.width * pixelRatio)) as CanvasPx
+  const height = Math.max(1, Math.ceil(scene.height * pixelRatio)) as CanvasPx
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
 }

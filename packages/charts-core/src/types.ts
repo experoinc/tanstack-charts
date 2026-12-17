@@ -1,3 +1,4 @@
+import type { ChartGrammar } from './scale-factory-check-internal'
 export type ChartValue = number | string | Date
 export type ChartKey = string | number
 
@@ -99,7 +100,17 @@ export type WidenChartValue<TValue> = TValue extends string
     ? number
     : TValue extends Date
       ? Date
-      : never
+      : IsAny<TValue> extends true
+        ? ChartValue
+        : TValue extends string | number
+          ? string | number
+          : TValue extends string | Date
+            ? string | Date
+            : TValue extends number | Date
+              ? number | Date
+              : TValue extends ChartValue
+                ? ChartValue
+                : never
 
 export type ChannelOutput<TDatum, TChannel, TFallback extends ChartValue> =
   TChannel extends ChannelAccessor<TDatum, infer TValue>
@@ -689,37 +700,45 @@ export type ChartMarkScaleX<TMark> = TMark extends {
   readonly __decorativeMark: infer TSource
 }
   ? ChartMarkScaleX<TSource>
-  : TMark extends ChartMark<
-        any,
-        any,
-        any,
-        infer TValue,
-        any,
-        infer TScaleId,
-        any
-      >
-    ? 'x' extends TScaleId
-      ? TValue
+  : TMark extends {
+        readonly __compositeMarks: infer TMarks extends AnyChartMarks
+      }
+    ? ChartMarkScaleX<TMarks[number]>
+    : TMark extends ChartMark<
+          any,
+          any,
+          any,
+          infer TValue,
+          any,
+          infer TScaleId,
+          any
+        >
+      ? 'x' extends TScaleId
+        ? TValue
+        : never
       : never
-    : never
 
 export type ChartMarkScaleY<TMark> = TMark extends {
   readonly __decorativeMark: infer TSource
 }
   ? ChartMarkScaleY<TSource>
-  : TMark extends ChartMark<
-        any,
-        any,
-        any,
-        any,
-        infer TValue,
-        any,
-        infer TScaleId
-      >
-    ? 'y' extends TScaleId
-      ? TValue
+  : TMark extends {
+        readonly __compositeMarks: infer TMarks extends AnyChartMarks
+      }
+    ? ChartMarkScaleY<TMarks[number]>
+    : TMark extends ChartMark<
+          any,
+          any,
+          any,
+          any,
+          infer TValue,
+          any,
+          infer TScaleId
+        >
+      ? 'y' extends TScaleId
+        ? TValue
+        : never
       : never
-    : never
 
 export type ChartMarkPointX<TMark> = TMark extends DecorativeChartMarkBrand
   ? never
@@ -979,7 +998,10 @@ export interface ChartDefinitionOptions<
     NoInfer<TXValue>,
     NoInfer<TYValue>
   >
-  controls?: readonly ChartControl<NoInfer<TXValue>, NoInfer<TYValue>>[]
+  controls?: readonly ChartControl<
+    WidenChartValue<NoInfer<TXValue>>,
+    WidenChartValue<NoInfer<TYValue>>
+  >[]
   tooltip?:
     | false
     | ChartTooltipInput<
@@ -1027,7 +1049,8 @@ export interface ChartBuildContext {
 }
 
 export type CheckedChartSpec<TSpec extends StoredChartSpec> = TSpec &
-  ChartSpec<TSpec['marks']>
+  ChartSpec<TSpec['marks']> &
+  ChartGrammar<TSpec['marks'], NoInfer<TSpec>>
 
 export interface ResponsiveChartConfig<
   TSpec extends StoredChartSpec = StoredChartSpec,

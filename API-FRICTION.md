@@ -355,6 +355,7 @@ Each entry records:
 | F-316 | Keyboard focus cannot follow a dependency                      | API                   | monitoring |
 | F-317 | Time-ranged bars cannot inset only their lane edges            | API                   | monitoring |
 | F-318 | HTML tooltip visibility had no delay lifecycle                 | API                   | resolved   |
+| F-319 | Numeric bin output names passed types but failed at runtime    | API                   | resolved   |
 
 ## Findings
 
@@ -457,6 +458,11 @@ Each entry records:
   the observed numeric population, and threshold scales require authored cut
   points. An authored range is applied before continuous multi-stop inference
   so the inferred domain has one stop per palette color.
+- API verification: the runtime tests for a linear factory on a string
+  channel and a log scale on an implicit bar baseline previously compiled
+  without diagnostics. The grammar tests now reject both combinations,
+  including named scales, and accept explicit baselines. The runtime tests
+  still exercise validation for callers without static types.
 - Sandbox evidence: the real-data dashboard passes the original AAPL, TSA,
   San Francisco temperature, and Seattle weather rows through one accessor-
   driven sparkline definition. Its positional factories infer both axes; the
@@ -1101,7 +1107,10 @@ Each entry records:
   `ChartScale` remains the explicit advanced unchecked scale escape hatch.
 - Verification: compile-time contracts infer band/string, linear, UTC,
   implicit-index, static, dynamic, and heterogeneous definitions and reject
-  swapped configured scales without consumer casts. Separate positive
+  swapped configured scales without consumer casts. The packed declaration
+  fixture pairs its Date channel with `scaleBand<Date>` because the bare
+  factory defaults to strings. It checks both emission and downstream use
+  of the inferred chart declarations. Separate positive
   contracts prove that specialized specs pass through facets, optional
   rectangle endpoints remain inferred, widened rectangle options remain
   compatible, and custom marks and `ChartScale` retain the unchecked path.
@@ -9471,3 +9480,13 @@ Each entry records:
   and destruction. All 146 bundle policies pass with the approved Stats gzip
   ceilings of 59.140 and 60.236 decimal kB. Numeric comparison records and the
   other budgets are unchanged.
+
+### F-319 - Numeric bin output names passed types but failed at runtime
+
+- Status: resolved
+- Owner: API
+- Friction: TypeScript accepted a `y1` output on `binX` and an `x2` output on
+  `binY`. Both calls threw because numeric bins reserve both axes.
+- Decision: derive the type check from the runtime field list and grouping keys.
+- Verification: transform tests cover both axes, lineage, grouping keys, and
+  valid aggregate names at compile time and runtime.

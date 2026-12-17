@@ -1,3 +1,4 @@
+import type { ZeroBaselineScaleMark } from './scale-factory-check-internal'
 import { scaleBand } from 'd3-scale'
 import {
   channelValues,
@@ -111,10 +112,12 @@ type BarYCallOptions<
   TXChannel,
   TXScaleId extends string | undefined,
   TYScaleId extends string | undefined,
+  TY1,
 > = MarkCallOptions<
   BarYOptions<NoInfer<TDatum>>,
   {
     x?: TXChannel
+    y1?: TY1
     xScale?: TXScaleId
     yScale?: TYScaleId
   }
@@ -125,10 +128,12 @@ type BarXCallOptions<
   TYChannel,
   TXScaleId extends string | undefined,
   TYScaleId extends string | undefined,
+  TX1,
 > = MarkCallOptions<
   BarXOptions<NoInfer<TDatum>>,
   {
     y?: TYChannel
+    x1?: TX1
     xScale?: TXScaleId
     yScale?: TYScaleId
   }
@@ -136,16 +141,19 @@ type BarXCallOptions<
 
 export function barY<TDatum>(
   source: Iterable<TDatum>,
-): ChartMark<TDatum, number, number>
+): ChartMark<TDatum, number, number> &
+  ZeroBaselineScaleMark<undefined, undefined, 'y'>
 export function barY<
   TDatum,
   const TXChannel extends
     Channel<NoInfer<TDatum>, ChartValue | null | undefined> | undefined = never,
   const TXScaleId extends string | undefined = undefined,
   const TYScaleId extends string | undefined = undefined,
+  const TY1 extends BarYOptions<NoInfer<TDatum>>['y1'] = undefined,
 >(
   source: Iterable<TDatum>,
-  options: BarYCallOptions<TDatum, TXChannel, TXScaleId, TYScaleId> | undefined,
+  options:
+    BarYCallOptions<TDatum, TXChannel, TXScaleId, TYScaleId, TY1> | undefined,
 ): CartesianChartMark<
   TDatum,
   MarkChannelOutput<TDatum, TXChannel, number>,
@@ -153,7 +161,8 @@ export function barY<
   MarkChannelOutput<TDatum, TXChannel, number>,
   number,
   MarkScaleBindings<TXScaleId, TYScaleId>
->
+> &
+  ZeroBaselineScaleMark<TY1, TYScaleId, 'y'>
 export function barY<TDatum>(
   source: Iterable<TDatum>,
   options: BarYOptions<NoInfer<TDatum>> = {},
@@ -412,16 +421,19 @@ export function barY<TDatum>(
 
 export function barX<TDatum>(
   source: Iterable<TDatum>,
-): ChartMark<TDatum, number, number>
+): ChartMark<TDatum, number, number> &
+  ZeroBaselineScaleMark<undefined, undefined, 'x'>
 export function barX<
   TDatum,
   const TYChannel extends
     Channel<NoInfer<TDatum>, ChartValue | null | undefined> | undefined = never,
   const TXScaleId extends string | undefined = undefined,
   const TYScaleId extends string | undefined = undefined,
+  const TX1 extends BarXOptions<NoInfer<TDatum>>['x1'] = undefined,
 >(
   source: Iterable<TDatum>,
-  options: BarXCallOptions<TDatum, TYChannel, TXScaleId, TYScaleId> | undefined,
+  options:
+    BarXCallOptions<TDatum, TYChannel, TXScaleId, TYScaleId, TX1> | undefined,
 ): CartesianChartMark<
   TDatum,
   number,
@@ -429,7 +441,8 @@ export function barX<
   number,
   MarkChannelOutput<TDatum, TYChannel, number>,
   MarkScaleBindings<TXScaleId, TYScaleId>
->
+> &
+  ZeroBaselineScaleMark<TX1, TXScaleId, 'x'>
 export function barX<TDatum>(
   source: Iterable<TDatum>,
   options: BarXOptions<NoInfer<TDatum>> = {},

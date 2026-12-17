@@ -1,3 +1,4 @@
+import type { StaticSpec, ControlInput } from './scale-factory-check-internal'
 import { createColorScale, valueKey } from './scales'
 import { resolveConfiguredScale } from './configured-scale'
 import {
@@ -116,11 +117,11 @@ type ChartDefinitionXValue<TDefinition> =
 type ChartDefinitionYValue<TDefinition> =
   TDefinition extends ChartDefinition<any, any, infer TYValue> ? TYValue : never
 
-type ChartDefinitionWithOptions<TDefinition, TOptions> = Omit<
+type ChartDefinitionWithOptions<TDefinition, TOpts> = Omit<
   TDefinition,
-  keyof TOptions
+  keyof TOpts
 > &
-  TOptions
+  TOpts
 
 declare const definedResponsiveChart: unique symbol
 
@@ -149,7 +150,8 @@ export function defineChart<
   const TMarks extends readonly ChartMark<any, any, any, any, any, any, any>[],
   const TSpec extends ChartSpec<TMarks>,
 >(
-  spec: TSpec & { marks: TMarks } & ChartDefinitionOptions<
+  spec: StaticSpec<TSpec, TMarks> &
+    ChartDefinitionOptions<
       ChartMarkDatum<TMarks[number]>,
       ChartMarkPointX<TMarks[number]>,
       ChartMarkPointY<TMarks[number]>
@@ -168,34 +170,35 @@ export function defineChart<const TSpec extends ErasedChartSpec>(
 export function defineChart<
   const TMarks extends readonly ChartMark<any, any, any, any, any, any, any>[],
   const TSpec extends ChartSpec<TMarks>,
-  const TOptions extends ChartDefinitionOptions<
+  const TOpts extends ChartDefinitionOptions<
     ChartMarkDatum<TMarks[number]>,
     ChartMarkPointX<TMarks[number]>,
     ChartMarkPointY<TMarks[number]>
   >,
 >(
-  spec: TSpec & { marks: TMarks } & ChartDefinitionOptions<
+  spec: StaticSpec<TSpec, TMarks> &
+    ChartDefinitionOptions<
       ChartMarkDatum<TMarks[number]>,
       ChartMarkPointX<TMarks[number]>,
       ChartMarkPointY<TMarks[number]>
     >,
-  options: TOptions,
-): ChartDefinitionWithOptions<DefinedStaticChart<TMarks, TSpec>, TOptions>
+  options: ControlInput<TOpts, TMarks>,
+): ChartDefinitionWithOptions<DefinedStaticChart<TMarks, TSpec>, TOpts>
 export function defineChart<
   const TSpec extends ErasedChartSpec,
-  const TOptions extends ChartDefinitionOptions<
+  const TOpts extends ChartDefinitionOptions<
     ChartSpecDatum<TSpec>,
     ChartSpecXValue<TSpec>,
     ChartSpecYValue<TSpec>
   >,
 >(
   chart: (context: ChartBuildContext) => CheckedChartSpec<TSpec>,
-  options: TOptions,
-): ChartDefinitionWithOptions<DefinedResponsiveChart<TSpec>, TOptions>
+  options: ControlInput<TOpts, TSpec>,
+): ChartDefinitionWithOptions<DefinedResponsiveChart<TSpec>, TOpts>
 export function defineChart<
   const TMarks extends readonly ChartMark<any, any, any, any, any, any, any>[],
   const TSpec extends ChartSpec<TMarks>,
-  const TOptions extends ChartDefinitionOptions<
+  const TOpts extends ChartDefinitionOptions<
     ChartMarkDatum<TMarks[number]>,
     ChartMarkPointX<TMarks[number]>,
     ChartMarkPointY<TMarks[number]>
@@ -204,36 +207,36 @@ export function defineChart<
   config: {
     chart: (context: ChartBuildContext) => TSpec & { marks: TMarks }
   },
-  options: TOptions,
+  options: ControlInput<TOpts, TMarks>,
 ): ChartDefinitionWithOptions<
   DefinedResponsiveChart<TSpec & { marks: TMarks }>,
-  TOptions
+  TOpts
 >
 export function defineChart<
   const TSpec extends ErasedChartSpec,
-  const TOptions extends ChartDefinitionOptions<
+  const TOpts extends ChartDefinitionOptions<
     ChartSpecDatum<TSpec>,
     ChartSpecXValue<TSpec>,
     ChartSpecYValue<TSpec>
   >,
 >(
   definition: DefinedResponsiveChart<TSpec>,
-  options: TOptions,
-): ChartDefinitionWithOptions<DefinedResponsiveChart<TSpec>, TOptions>
+  options: ControlInput<TOpts, TSpec>,
+): ChartDefinitionWithOptions<DefinedResponsiveChart<TSpec>, TOpts>
 export function defineChart<
   const TDefinition extends StaticChartDefinition<any, any, any>,
-  const TOptions extends ChartDefinitionOptions<
+  const TOpts extends ChartDefinitionOptions<
     ChartDefinitionDatum<TDefinition>,
     ChartDefinitionXValue<TDefinition>,
     ChartDefinitionYValue<TDefinition>
   >,
 >(
   definition: TDefinition,
-  options: TOptions,
-): ChartDefinitionWithOptions<NoInfer<TDefinition>, NoInfer<TOptions>>
+  options: ControlInput<TOpts, TDefinition>,
+): ChartDefinitionWithOptions<NoInfer<TDefinition>, NoInfer<TOpts>>
 export function defineChart<
   const TDefinition extends ResponsiveChartDefinition<any, any, any>,
-  const TOptions extends ChartDefinitionOptions<
+  const TOpts extends ChartDefinitionOptions<
     ChartDefinitionDatum<TDefinition>,
     ChartDefinitionXValue<TDefinition>,
     ChartDefinitionYValue<TDefinition>
@@ -241,8 +244,8 @@ export function defineChart<
 >(
   definition: TDefinition &
     ValidResponsiveDefinitionInput<NoInfer<TDefinition>>,
-  options: TOptions,
-): ChartDefinitionWithOptions<NoInfer<TDefinition>, NoInfer<TOptions>>
+  options: ControlInput<TOpts, TDefinition>,
+): ChartDefinitionWithOptions<NoInfer<TDefinition>, NoInfer<TOpts>>
 export function defineChart(definition?: any, options?: any): any {
   if (options) {
     return typeof definition === 'function'

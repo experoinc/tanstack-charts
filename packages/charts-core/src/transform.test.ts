@@ -149,6 +149,65 @@ describe('data transforms', () => {
     expectTypeOf(missing[0]!.group).toEqualTypeOf<string | undefined>()
   })
 
+  it('reserves both axes, lineage and grouping keys on either bin transform', () => {
+    const count = { reduce: 'count' } as const
+    for (const name of [
+      'x',
+      'x1',
+      'x2',
+      'y',
+      'y1',
+      'y2',
+      'source',
+      'sourceIndexes',
+      'group',
+    ]) {
+      const options = {
+        value: 'value',
+        by: 'group',
+        outputs: { [name]: count },
+      } as const
+      expect(() => binX(rows, options)).toThrow(/reserved/)
+      expect(() => binY(rows, options)).toThrow(/reserved/)
+    }
+    // @ts-expect-error binX reserves its own axis
+    expect(() => binX(rows, { value: 'value', outputs: { x: count } })).toThrow(
+      /reserved/,
+    )
+    expect(() =>
+      // @ts-expect-error binX also reserves the opposite axis
+      binX(rows, { value: 'value', outputs: { y1: count } }),
+    ).toThrow(/reserved/)
+    // @ts-expect-error binY reserves its own axis
+    expect(() => binY(rows, { value: 'value', outputs: { y: count } })).toThrow(
+      /reserved/,
+    )
+    expect(() =>
+      // @ts-expect-error binY also reserves the opposite axis
+      binY(rows, { value: 'value', outputs: { x2: count } }),
+    ).toThrow(/reserved/)
+    expect(() =>
+      // @ts-expect-error bin outputs cannot overwrite grouping keys
+      binX(rows, { value: 'value', by: 'group', outputs: { group: count } }),
+    ).toThrow(/reserved/)
+    expect(() =>
+      // @ts-expect-error bin outputs cannot overwrite lineage
+      binY(rows, { value: 'value', outputs: { source: count } }),
+    ).toThrow(/reserved/)
+    expect(
+      binY(rows, { value: 'value', outputs: { total: count } })[0]?.total,
+    ).toBeGreaterThan(0)
+  })
+
+  it('normalizes large groups without spreading values into function arguments', () => {
+    const data = Array.from({ length: 200_000 }, (_, i) => ({ v: i - 1 }))
+    for (const basis of ['extent', 'max'] as const) {
+      const result = normalize(data, { value: 'v', basis })
+      expect(result[0]?.normalized).toBe(basis === 'extent' ? 0 : -1 / 199998)
+      expect(result.at(-1)?.normalized).toBe(1)
+    }
+  })
+
   it('bins on either axis with aligned grouped boundaries', () => {
     const xBins = binX(rows, {
       value: 'value',
@@ -253,6 +312,20 @@ describe('data transforms', () => {
         return values
       },
     }
+    const at = new Date('2026-01-01')
+    const large = binTimeX(
+      Array.from({ length: 200_000 }, (_, v) => ({ at, v })),
+      {
+        value: 'at',
+        interval: day,
+        outputs: {
+          low: { value: 'v', reduce: 'min' },
+          high: { value: 'v', reduce: 'max' },
+        },
+      },
+    )
+    expect(large[0]?.low).toBe(0)
+    expect(large[0]?.high).toBe(199999)
     const dates = binTimeX(
       [
         { at: new Date('2026-01-01T12:00:00Z') },

@@ -42,6 +42,21 @@ Here the datum is `Reading`, x values are `Date`, and y values are `number`.
 An incompatible scale or channel field fails at the definition instead of
 surfacing later in a tooltip callback.
 
+## Check scales and controls
+
+With literal scale IDs, `defineChart` checks position scale factories against
+their mark channels, including named scales. It also checks that a color
+factory returns a color scale. Controls use the axis primitive, so a numeric
+zoom works with branded numbers, while a date zoom needs a date axis.
+
+Bars and areas default to a zero baseline. For a logarithmic scale, supply
+`y1` on `barY` or `areaY`, or `x1` on `barX` or `areaX`. The baseline and
+values must stay on the same side of zero. TypeScript checks for the baseline
+and Charts validates the values at runtime.
+
+In `composeViews`, share axes with matching value types using `shareX` or
+`shareY`. Use `alignX` or `alignY` to align frames with different domains.
+
 ## Capture application values
 
 ```ts

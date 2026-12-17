@@ -92,8 +92,8 @@ function reducePreparedOutput<TDatum, TResult>(
   if (reducer === 'mean') {
     return values.reduce((total, value) => total + value, 0) / values.length
   }
-  if (reducer === 'min') return Math.min(...values)
-  return Math.max(...values)
+  const extreme = reducer === 'min' ? Math.min : Math.max
+  return values.reduce((result, value) => extreme(result, value))
 }
 
 function isFiniteNumber(value: unknown): value is number {

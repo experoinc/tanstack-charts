@@ -475,6 +475,11 @@ focus strategy if the two interactions would conflict. See
 
 ## Log-scale example
 
+Log domains must contain finite values that are either all positive or all
+negative. Bars and areas on a log scale need an explicit baseline (`x1` or
+`y1`) on the same side of zero as the data. Both configured scales and
+factories reject the implicit zero baseline.
+
 ```ts group=log-scale env=charts file=/src/chart.ts entry
 import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { scaleLog } from 'd3-scale'

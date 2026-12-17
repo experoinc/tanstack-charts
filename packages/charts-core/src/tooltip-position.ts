@@ -1,8 +1,13 @@
+import type {
+  ClientPx,
+  ScenePx,
+  PixelPoint,
+} from './coordinate-spaces-internal'
 import {
   resolveChartTooltipPlacement,
   type TooltipBounds,
 } from './tooltip-placement'
-import type { ChartTooltipPlacement, ChartTooltipPosition } from './types'
+import type { ChartTooltipPlacement } from './types'
 
 export {
   resolveChartTooltipPlacement,
@@ -10,11 +15,11 @@ export {
   type TooltipSize,
 } from './tooltip-placement'
 
-export function placeTooltip(
+export function placeTooltip<T extends ClientPx | ScenePx>(
   tooltip: HTMLElement,
-  anchorX: number,
-  anchorY: number,
-  boundary: TooltipBounds,
+  anchorX: T,
+  anchorY: NoInfer<T>,
+  boundary: TooltipBounds<NoInfer<T>>,
   placement:
     | 'auto'
     | ChartTooltipPlacement
@@ -40,17 +45,32 @@ export function sceneToClient(
   element: Element,
   width: number,
   height: number,
-  position: ChartTooltipPosition,
-): ChartTooltipPosition | null {
+  position: PixelPoint<ScenePx>,
+): PixelPoint<ClientPx> | null {
+  if ('getScreenCTM' in element && typeof element.getScreenCTM === 'function') {
+    const matrix = (element as SVGSVGElement).getScreenCTM()
+    if (matrix) {
+      const determinant = matrix.a * matrix.d - matrix.b * matrix.c
+      if (!Number.isFinite(determinant) || determinant === 0) return null
+      const x = (matrix.a * position.x +
+        matrix.c * position.y +
+        matrix.e) as ClientPx
+      const y = (matrix.b * position.x +
+        matrix.d * position.y +
+        matrix.f) as ClientPx
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+      return { x, y }
+    }
+  }
   const bounds = element.getBoundingClientRect()
   if (!bounds.width || !bounds.height || !width || !height) return null
   return {
-    x: bounds.left + (position.x / width) * bounds.width,
-    y: bounds.top + (position.y / height) * bounds.height,
+    x: (bounds.left + (position.x / width) * bounds.width) as ClientPx,
+    y: (bounds.top + (position.y / height) * bounds.height) as ClientPx,
   }
 }
 
-export function viewportBounds(document: Document): TooltipBounds {
+export function viewportBounds(document: Document): TooltipBounds<ClientPx> {
   const view = document.defaultView
   const visualViewport = view?.visualViewport
   const left = visualViewport?.offsetLeft ?? 0
@@ -65,12 +85,17 @@ export function viewportBounds(document: Document): TooltipBounds {
     document.documentElement.clientHeight ||
     view?.innerHeight ||
     0
-  return { left, top, right: left + width, bottom: top + height }
+  return {
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+  } as TooltipBounds<ClientPx>
 }
 
 export function pointInBounds(
-  point: ChartTooltipPosition,
-  bounds: TooltipBounds,
+  point: PixelPoint<ClientPx>,
+  bounds: TooltipBounds<ClientPx>,
 ) {
   return (
     point.x >= bounds.left &&

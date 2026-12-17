@@ -1,3 +1,4 @@
+import type { ScenePx, PixelPoint } from './coordinate-spaces-internal'
 import {
   placeTooltip,
   pointInBounds,
@@ -119,7 +120,7 @@ function createPortal(
       next.surface.element,
       next.scene.width,
       next.scene.height,
-      next.anchor,
+      next.anchor as PixelPoint<ScenePx>,
     )
     const boundary = viewportBounds(document)
     if (

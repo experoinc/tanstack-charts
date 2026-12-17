@@ -3680,7 +3680,7 @@ async function verifyDeclarations() {
       export function makeChart(rows: readonly Row[]) {
         return defineChart({
           marks: [barY(rows, { x: row => row.day, y: row => row.count })],
-          scales: { x: { scale: scaleBand }, y: { scale: scaleLinear } },
+          scales: { x: { scale: scaleBand<Date> }, y: { scale: scaleLinear } },
         })
       }
     `,

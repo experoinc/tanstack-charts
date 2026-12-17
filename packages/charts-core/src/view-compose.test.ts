@@ -491,6 +491,7 @@ describe('composed views', () => {
     expect(() => {
       const definition = unsafeCompose({
         views: { main: chart },
+        // @ts-expect-error Duplicate view placement
         layout: layer(fill('main'), fill('main')),
       })
       createChartScene(definition, { width: 300, height: 200 })

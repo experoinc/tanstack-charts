@@ -1,4 +1,5 @@
-import { placeTooltip } from './tooltip-position'
+import type { ScenePx } from './coordinate-spaces-internal'
+import { placeTooltip, type TooltipBounds } from './tooltip-position'
 import {
   createChartTooltipContent,
   orderChartTooltipPoints,
@@ -245,14 +246,14 @@ function createTooltipExtension<
     }
     placeTooltip(
       element,
-      anchor.x,
-      anchor.y,
+      anchor.x as ScenePx,
+      anchor.y as ScenePx,
       {
         left: 0,
         top: 0,
         right: paintContext.scene.width,
         bottom: paintContext.scene.height,
-      },
+      } as TooltipBounds<ScenePx>,
       options.placement,
       options.offset,
     )

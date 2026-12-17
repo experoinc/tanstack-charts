@@ -20,7 +20,24 @@ export function resolveConfiguredScale<TValue extends ChartValue>(
     niceCount: context.tickCount,
   })
   const contentDomain = copyDomain(scale.domain())
-  const viewport = resolveViewport(scale, context, contentDomain)
+  if (isLogarithmicScale(scale)) {
+    if (context.includeZero) {
+      throw new TypeError(
+        'A log scale cannot include an implicit zero baseline',
+      )
+    }
+    const sign = logarithmicDomainSign(contentDomain)
+    const viewport = context.options?.viewport
+    if (
+      !sign ||
+      (viewport && logarithmicDomainSign(viewport.domain) !== sign)
+    ) {
+      throw new TypeError(
+        `Chart scale "${context.id}" logarithmic domains must be finite, nonzero, and stay on the same side of zero`,
+      )
+    }
+  }
+  const viewport = resolveViewport(scale, context)
   const categorical = scale.bandwidth !== undefined
   const naturalRange =
     categorical && context.channel === 'y'
@@ -86,7 +103,6 @@ export function resolveConfiguredScale<TValue extends ChartValue>(
 function resolveViewport<TValue extends ChartValue>(
   scale: ConfiguredScaleLike<TValue>,
   context: ChartScaleResolveContext,
-  contentDomain: readonly TValue[],
 ):
   | {
       domain: ChartContinuousDomain
@@ -123,7 +139,6 @@ function resolveViewport<TValue extends ChartValue>(
   if (!Number.isFinite(first) || !Number.isFinite(last) || first === last) {
     invalidViewportDomain(context.id)
   }
-  validateViewportLogDomains(scale, context.id, contentDomain, domain)
   const translate = viewport.translate ?? 0
   if (!Number.isFinite(translate)) {
     throw new TypeError(
@@ -204,26 +219,6 @@ function invalidConfigurableDomain(id: string): never {
   throw new TypeError(
     `Chart viewport "${id}" requires a scale with a configurable domain`,
   )
-}
-
-function validateViewportLogDomains(
-  scale: object,
-  id: string,
-  contentDomain: readonly ChartValue[],
-  viewportDomain: readonly ChartValue[],
-): void {
-  if (!isLogarithmicScale(scale)) return
-  const contentSign = logarithmicDomainSign(contentDomain)
-  const viewportSign = logarithmicDomainSign(viewportDomain)
-  if (
-    contentSign === undefined ||
-    viewportSign === undefined ||
-    contentSign !== viewportSign
-  ) {
-    throw new TypeError(
-      `Chart viewport "${id}" logarithmic content and viewport domains must be finite, nonzero, and stay on the same side of zero`,
-    )
-  }
 }
 
 function logarithmicDomainSign(domain: readonly ChartValue[]) {

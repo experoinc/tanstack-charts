@@ -29,6 +29,7 @@ import type {
   SceneFocusGuide,
   SceneGroup,
   StaticChartDefinition,
+  WidenChartValue,
 } from './types'
 import type {
   ResolvedViewFrame,
@@ -260,6 +261,76 @@ export interface ViewScaleLink<TView extends string = string> {
   readonly mode: ViewScaleLinkMode
 }
 
+interface TypedViewLink<
+  Source extends string,
+  Target extends string,
+  Axis extends ViewAxis,
+  Mode extends ViewScaleLinkMode,
+> extends ViewScaleLink<Source | Target> {
+  readonly source: Source
+  readonly target: Target
+  readonly axis: Axis
+  readonly mode: Mode
+}
+
+type DistinctViewTarget<
+  TSource extends string,
+  TTarget extends string,
+> = string extends TSource
+  ? unknown
+  : string extends TTarget
+    ? unknown
+    : [TSource] extends [TTarget]
+      ? [TTarget] extends [TSource]
+        ? never
+        : unknown
+      : unknown
+
+type DefinitionAxisValue<
+  TDefinition,
+  TAxis extends ViewAxis,
+> = TAxis extends 'x'
+  ? DefinitionXValue<TDefinition>
+  : DefinitionYValue<TDefinition>
+
+type SharedAxisCompatible<TLeft, TRight> = [WidenChartValue<TLeft>] extends [
+  WidenChartValue<TRight>,
+]
+  ? unknown
+  : [WidenChartValue<TRight>] extends [WidenChartValue<TLeft>]
+    ? unknown
+    : { readonly 'Shared axes require matching value types': never }
+
+type ValidViewScaleLink<TViews extends ViewDefinitions, TLink> =
+  TLink extends TypedViewLink<
+    infer TSource extends string,
+    infer TTarget extends string,
+    infer TAxis extends ViewAxis,
+    infer TMode extends ViewScaleLinkMode
+  >
+    ? TMode extends 'share'
+      ? TSource extends keyof TViews
+        ? TTarget extends keyof TViews
+          ? string extends TSource
+            ? unknown
+            : string extends TTarget
+              ? unknown
+              : SharedAxisCompatible<
+                  DefinitionAxisValue<TViews[TSource], TAxis>,
+                  DefinitionAxisValue<TViews[TTarget], TAxis>
+                >
+          : unknown
+        : unknown
+      : unknown
+    : unknown
+
+type ValidViewScaleLinks<
+  TViews extends ViewDefinitions,
+  TLinks extends readonly ViewScaleLink[],
+> = {
+  readonly [TIndex in keyof TLinks]: ValidViewScaleLink<TViews, TLinks[TIndex]>
+}
+
 export interface ComposeViewsOptions<
   TViews extends ViewDefinitions = ViewDefinitions,
   TLayout extends ViewLayout<any, any> = ViewLayout<any, any>,
@@ -273,37 +344,54 @@ export interface ComposeViewsOptions<
 export function shareX<
   const TSource extends string,
   const TTarget extends string,
->(source: TSource, target: TTarget): ViewScaleLink<TSource | TTarget> {
+>(
+  source: TSource,
+  target: TTarget & DistinctViewTarget<TSource, TTarget>,
+): TypedViewLink<TSource, TTarget, 'x', 'share'> {
   return viewScaleLink('share', 'x', source, target)
 }
 
 export function shareY<
   const TSource extends string,
   const TTarget extends string,
->(source: TSource, target: TTarget): ViewScaleLink<TSource | TTarget> {
+>(
+  source: TSource,
+  target: TTarget & DistinctViewTarget<TSource, TTarget>,
+): TypedViewLink<TSource, TTarget, 'y', 'share'> {
   return viewScaleLink('share', 'y', source, target)
 }
 
 export function alignX<
   const TSource extends string,
   const TTarget extends string,
->(source: TSource, target: TTarget): ViewScaleLink<TSource | TTarget> {
+>(
+  source: TSource,
+  target: TTarget & DistinctViewTarget<TSource, TTarget>,
+): TypedViewLink<TSource, TTarget, 'x', 'align'> {
   return viewScaleLink('align', 'x', source, target)
 }
 
 export function alignY<
   const TSource extends string,
   const TTarget extends string,
->(source: TSource, target: TTarget): ViewScaleLink<TSource | TTarget> {
+>(
+  source: TSource,
+  target: TTarget & DistinctViewTarget<TSource, TTarget>,
+): TypedViewLink<TSource, TTarget, 'y', 'align'> {
   return viewScaleLink('align', 'y', source, target)
 }
 
-function viewScaleLink<TSource extends string, TTarget extends string>(
-  mode: ViewScaleLinkMode,
-  axis: ViewAxis,
+function viewScaleLink<
+  TSource extends string,
+  TTarget extends string,
+  TAxis extends ViewAxis,
+  TMode extends ViewScaleLinkMode,
+>(
+  mode: TMode,
+  axis: TAxis,
   source: TSource,
   target: TTarget,
-): ViewScaleLink<TSource | TTarget> {
+): TypedViewLink<TSource, TTarget, TAxis, TMode> {
   const sourceId = source.trim()
   const targetId = target.trim()
   if (!sourceId || !targetId) {
@@ -316,7 +404,7 @@ function viewScaleLink<TSource extends string, TTarget extends string>(
     axis,
     source: sourceId,
     target: targetId,
-  } as ViewScaleLink<TSource | TTarget>
+  } as TypedViewLink<TSource, TTarget, TAxis, TMode>
 }
 
 interface PreparedView {
@@ -350,10 +438,13 @@ interface PreparedComposition {
 export function composeViews<
   const TViews extends ViewDefinitions,
   const TLayout extends ViewLayout<any, any>,
+  const TLinks extends readonly ViewScaleLink<NamedViewId<NoInfer<TViews>>>[] =
+    readonly [],
 >(
   options: ComposeViewsOptions<TViews, TLayout> &
     ValidResponsiveViewDefinitions<NamedViewDefinition<TViews>> & {
       layout: TLayout & ValidViewLayout<NoInfer<TViews>, TLayout>
+      links?: TLinks & ValidViewScaleLinks<NoInfer<TViews>, TLinks>
     },
 ): StaticChartDefinition<
   NamedViewDatum<TViews>,
