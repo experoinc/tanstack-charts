@@ -4,16 +4,8 @@ import type {
   TransformOrderOptions,
 } from './transform'
 import type { TransformOutputRow, TransformOutputs } from './transform-reduce'
-import {
-  materializeGroups,
-  orderedIndexes,
-  toArray,
-} from './transform-internal'
-import {
-  assertTransformOutputNames,
-  prepareOutputs,
-  reducePreparedOutputs,
-} from './transform-reduce-internal'
+import { toArray } from './transform-internal'
+import { orderedTransform } from './transform-reduce-internal'
 
 export type RollingWindowAnchor = 'start' | 'middle' | 'end'
 
@@ -55,66 +47,31 @@ export function rollingWindow<
   options: InferredWindowOptions<TDatum, TBy, TOutputs>,
 ): RollingWindowDatum<TDatum, TOutputs>[] {
   const data = toArray(source)
-  const size = normalizeWindowSize(options.size)
-  assertTransformOutputNames(
-    options.outputs,
-    ['source', 'sourceIndexes'],
-    'rollingWindow',
-  )
-  const preparedOutputs = prepareOutputs(data, options.outputs)
-  return materializeGroups(data, options.by).flatMap(({ group, indexes }) => {
-    const ordered = orderedIndexes(
-      data,
-      indexes,
-      options.orderBy,
-      options.order,
-    )
-    return ordered.flatMap((index, position) => {
-      const windowIndexes = selectedWindow(
-        ordered,
-        position,
-        size,
-        options.anchor ?? 'end',
-      )
-      if (options.partial === false && windowIndexes.length < size) return []
-      return [
-        {
-          ...(data[index] as TDatum),
-          source: windowIndexes.map(
-            (sourceIndex) => data[sourceIndex] as TDatum,
-          ),
-          sourceIndexes: windowIndexes,
-          ...reducePreparedOutputs<TDatum, TOutputs>(
-            data,
-            windowIndexes,
-            group,
-            preparedOutputs,
-          ),
-        } as RollingWindowDatum<TDatum, TOutputs>,
-      ]
-    })
-  })
-}
-
-function normalizeWindowSize(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) {
+  const { size, anchor } = options
+  if (!Number.isFinite(size) || size <= 0)
     throw new TypeError('rollingWindow: size must be a positive finite number')
-  }
-  return Math.floor(value)
-}
-
-function selectedWindow(
-  indexes: readonly number[],
-  position: number,
-  size: number,
-  anchor: RollingWindowAnchor,
-): number[] {
-  const start =
-    anchor === 'start'
-      ? position
-      : anchor === 'middle'
-        ? position - Math.floor((size - 1) / 2)
-        : position - size + 1
-  const end = anchor === 'end' ? position + 1 : start + size
-  return indexes.slice(Math.max(0, start), Math.min(indexes.length, end))
+  const width = Math.floor(size)
+  return orderedTransform(data, options, 'rollingWindow', (ordered, row) => {
+    const after =
+      anchor === 'start'
+        ? width
+        : anchor === 'middle'
+          ? Math.floor(width / 2) + 1
+          : 1
+    const offset = width - after
+    const rows: RollingWindowDatum<TDatum, TOutputs>[] = []
+    ordered.forEach((index, position) => {
+      const lo = Math.max(0, position - offset)
+      const hi = Math.min(ordered.length, position + after)
+      if (options.partial === false && hi - lo < width) return
+      const sourceIndexes = ordered.slice(lo, hi)
+      rows.push({
+        ...data[index]!,
+        source: sourceIndexes.map((i) => data[i]!),
+        sourceIndexes,
+        ...row(sourceIndexes),
+      } as RollingWindowDatum<TDatum, TOutputs>)
+    })
+    return rows
+  })
 }

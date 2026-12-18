@@ -4935,6 +4935,24 @@ Each entry records:
   independent bundle measurement; ordinary mark entries remain protected by
   exact baselines. The private legacy transform export and its 402 lines of
   duplicate implementation/tests remain removed.
+- Ordered transform follow-up (API, resolved). Computing 3,000 running
+  totals allocated 4,501,500 source references and as many indexes even when
+  the chart read only the totals. Sharing the entire input through lazy
+  getters then kept all 1,000 input rows alive for a ten-row result.
+  Cumulative rows now link only to their prefix and cache each lineage array
+  on first access. Rolling rows own their window. Reading every cumulative
+  history still produces quadratic output.
+- Verification with `pnpm performance:transforms` showed about 30% less CPU
+  time for scene construction in the moving average and Bollinger band
+  examples. In five isolated runs, retaining the tenth cumulative result or
+  one ten-row window kept 10 of 1,000 input objects alive after collection.
+  Grouped ordering tests also verify that custom reducers receive independent
+  prefixes and that deferred reads survive input reordering.
+- Custom reducer inference (API, open). In the grouped `cumulative` test,
+  TypeScript reported implicit `any` for `indexes` in
+  `reduce: ({ indexes }) => indexes`. The test annotates the parameter with
+  `{ indexes: readonly number[] }`. Verify a future inference fix by removing
+  that annotation and checking the inferred history type under strict mode.
 - Fold follow-up verification: runtime and type tests cover authored field
   order, heterogeneous key/value correlation, collisions, missing values,
   direct lineage, generators, empty inputs, and option errors. Cases 27, 30,

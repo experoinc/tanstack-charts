@@ -97,21 +97,15 @@ export function orderedIndexes<TDatum>(
   data: readonly TDatum[],
   indexes: readonly number[],
   orderBy: TransformValue<TDatum, ChartValue> | undefined,
-  order: TransformOrder = 'ascending',
+  order?: TransformOrder,
 ): number[] {
   if (orderBy === undefined) return [...indexes]
   const values = transformValues(data, orderBy)
   const direction = order === 'descending' ? -1 : 1
   return [...indexes].sort((left, right) => {
-    const a = values[left]
-    const b = values[right]
-    const compared = compareChartValues(a, b)
-    return compared === 0 ? left - right : compared * direction
+    // Relational comparison converts Dates to timestamps. Stable sort preserves ties.
+    const a = values[left]!
+    const b = values[right]!
+    return a < b ? -direction : a > b ? direction : 0
   })
-}
-
-function compareChartValues(left: ChartValue, right: ChartValue): number {
-  const a = left instanceof Date ? left.getTime() : left
-  const b = right instanceof Date ? right.getTime() : right
-  return a < b ? -1 : a > b ? 1 : 0
 }

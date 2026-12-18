@@ -447,3 +447,88 @@ describe('data transforms', () => {
     ).toEqual([[0, 1]])
   })
 })
+
+describe('ordered reducer parity', () => {
+  const outputs = {
+    total: { value: 'v', reduce: 'sum' },
+    average: { value: 'v', reduce: 'mean' },
+    low: { value: 'v', reduce: 'min' },
+    high: { value: 'v', reduce: 'max' },
+    n: { reduce: 'count' },
+  } as const
+  it('snapshots input references before deferred lineage reads', () => {
+    const data = [{ v: 1 }, { v: 2 }]
+    const original = [...data]
+    const prefix = cumulative(data, { outputs })
+    const windows = rollingWindow(data, { size: 2, outputs })
+    data.reverse()
+    data[1] = { v: 3 }
+    for (const rows of [prefix, windows]) {
+      expect(rows[0]!.source[0]).toBe(original[0])
+      expect(rows[1]!.source).toEqual(original)
+      expect(rows[1]!.source).toBe(rows[1]!.source)
+    }
+  })
+  it.each(['start', 'middle', 'end'] as const)(
+    'matches left-to-right reductions for %s windows',
+    (anchor) => {
+      for (const values of [
+        [1, 1e16, -1e16, 4],
+        [8e307, 8e307, 8e307, 1, 2],
+        [3, 1e16, -1e16, 1, 0],
+        [null, NaN, Infinity, -Infinity, -0, 0, 3, -4, 3],
+        Array<number>(100).fill(0),
+        [1.2, 0.3, 4, -1.5, NaN],
+      ]) {
+        const data = values.map((v) => ({ v }))
+        for (const partial of [true, false]) {
+          const size = 3
+          const rows = rollingWindow(data, { size, anchor, partial, outputs })
+          expect(rows).toHaveLength(
+            partial ? data.length : data.length - size + 1,
+          )
+          for (const row of [...rows, ...cumulative(data, { outputs })]) {
+            const finite = row.source
+              .map((d) => d.v)
+              .filter(
+                (v): v is number => typeof v === 'number' && Number.isFinite(v),
+              )
+            const sum = finite.reduce((a, b) => a + b, 0)
+            expect(row.total).toBe(sum)
+            expect(row.average).toBe(sum / finite.length)
+            expect(row.low).toBe(finite.length ? Math.min(...finite) : NaN)
+            expect(row.high).toBe(finite.length ? Math.max(...finite) : NaN)
+            expect(row.n).toBe(row.source.length)
+          }
+        }
+      }
+    },
+  )
+})
+
+it('keeps each ordered prefix independent across groups and custom reducer calls', () => {
+  const data = [
+    { g: 'a', v: 3 },
+    { g: 'b', v: 8 },
+    { g: 'a', v: 1 },
+  ]
+  const rows = cumulative(data, {
+    by: 'g',
+    orderBy: 'v',
+    outputs: {
+      total: { value: 'v', reduce: 'sum' },
+      history: {
+        reduce: ({ indexes }: { indexes: readonly number[] }) => indexes,
+      },
+    },
+  })
+  expect(
+    rows.map((row) => [row.total, row.history, row.sourceIndexes]),
+  ).toEqual([
+    [1, [2], [2]],
+    [4, [2, 0], [2, 0]],
+    [8, [1], [1]],
+  ])
+  expect(rows[1]!.source).toEqual([data[2], data[0]])
+  expect(rows[1]!.sourceIndexes).toBe(rows[1]!.sourceIndexes)
+})

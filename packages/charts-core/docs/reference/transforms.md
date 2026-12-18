@@ -138,6 +138,12 @@ contain only contributors.
 Input order is used when `orderBy` is omitted. `rank` orders by its `value` and
 supports competition, dense, and ordinal ties.
 
+Cumulative rows build and cache their `source` and `sourceIndexes` arrays on
+first access. Keeping a row retains its prefix. Reading every prefix, including
+by spreading or serializing every output row, still produces a quadratic number
+of array entries. Custom reducers receive their full prefix on every call.
+Rolling rows keep only the source rows and indexes in their window.
+
 One-to-one transforms spread the input row and add named outputs:
 
 ```ts
