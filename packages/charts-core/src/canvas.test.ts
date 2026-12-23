@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest'
 import { scaleBand, scaleLinear } from 'd3-scale'
 import { areaY } from './area'
 import { createChartRendererAdapter } from './adapter-renderer'
@@ -9,6 +17,7 @@ import {
   mountCanvasChart,
   type CanvasChartHost,
 } from './canvas'
+import { createChartCursor, cursorHost } from './cursor'
 import { crosshair } from './crosshair'
 import { controlledSignal } from './interaction-signal'
 import {
@@ -35,7 +44,12 @@ import { text } from './text'
 import { tooltip } from './tooltip'
 import { composeViews, fill, inset, layer } from './view'
 import type { ChartSurface, ChartSurfaceRenderOptions } from './dom-types'
-import type { ChartScene, SceneNode } from './types'
+import type {
+  ChartFocusPreset,
+  ChartPoint,
+  ChartScene,
+  SceneNode,
+} from './types'
 
 interface FakeCanvasContext {
   operations: string[]
@@ -3332,6 +3346,256 @@ describe('Canvas renderer', () => {
       ),
     ).toThrow('requires Path2D')
     noPathSurface.destroy()
+  })
+})
+
+describe.each(['SVG', 'Canvas'])('%s pointer focus', (renderer) => {
+  const mount = renderer === 'SVG' ? mountChart : mountCanvasChart
+  const a = { id: 'A', x: 120, y: 40, series: 'S' }
+  const b = { id: 'B', x: 120, y: 120, series: 'S' }
+  const c = { id: 'C', x: 120, y: 80, series: 'T' }
+
+  function chart(
+    rows: (typeof a)[],
+    focus: ChartFocusPreset,
+    { maxFocusDistance = 48, cursor = false } = {},
+  ) {
+    const container = document.createElement('div')
+    const focused: (string | null)[] = []
+    const groups: string[] = []
+    const selected: (string | null)[] = []
+    const format = (points: readonly ChartPoint<typeof a>[]) =>
+      points.map((p) => p.datum.id).join(',')
+    const options = {
+      definition: defineChart({
+        marks: [
+          dot(rows, {
+            x: 'x',
+            y: 'y',
+            key: 'id',
+            z: focus === 'nearest-x' ? undefined : 'series',
+            r: 5,
+          }),
+        ],
+        scales: {
+          x: { scale: scaleLinear().domain([0, 240]) },
+          y: { scale: scaleLinear().domain([160, 0]) },
+        },
+        guides: false,
+        margin: 0,
+        focus,
+        maxFocusDistance,
+        cursor: cursor
+          ? {
+              mode: 'focus',
+              use: cursorHost,
+              controller: createChartCursor<number, number>(),
+              pin: true,
+            }
+          : undefined,
+        tooltip: {
+          use: tooltip,
+          sort: 'focus',
+          formatGroup: format,
+          sticky: true,
+        },
+      }),
+      ariaLabel: 'Dot chart',
+      width: 240,
+      height: 160,
+      onFocusChange: (point: ChartPoint<typeof a> | null) =>
+        focused.push(point?.datum.id ?? null),
+      onFocusGroupChange: (points: readonly ChartPoint<typeof a>[]) =>
+        groups.push(format(points)),
+      onSelect: (point: ChartPoint<typeof a> | null) =>
+        selected.push(point?.datum.id ?? null),
+    }
+    const host = mount(container, options)
+    onTestFinished(() => host.destroy())
+    // The CSS box stays fixed when the scene dimensions change.
+    const bounds = new DOMRect(30, 50, 480, 320)
+    function surface() {
+      const node = container.querySelector('.ts-chart')
+      if (!node) throw new Error('Missing chart surface')
+      return node
+    }
+    vi.spyOn(surface(), 'getBoundingClientRect').mockReturnValue(bounds)
+    function dispatch(
+      type: 'pointermove' | 'click',
+      clientX: number,
+      clientY: number,
+    ) {
+      surface().dispatchEvent(
+        new MouseEvent(type, { clientX, clientY, bubbles: true }),
+      )
+    }
+    function key(key: string) {
+      surface().dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true }),
+      )
+    }
+    return {
+      interaction: host.interaction,
+      focused,
+      selected,
+      groups,
+      key,
+      move: (x: number, y: number) => dispatch('pointermove', x, y),
+      click: (x: number, y: number) => dispatch('click', x, y),
+      refresh: () => host.update(options),
+      scroll: () => {
+        bounds.y -= 90
+        host.update({ ...options, ariaLabel: 'Updated dots' })
+      },
+      resize: () => host.update({ ...options, width: 120, height: 80 }),
+      text: () => container.querySelector('.ts-chart-tooltip')?.textContent,
+    }
+  }
+
+  it('resolves and selects the closer dot across a scaled, offset surface', () => {
+    const host = chart([a, b], 'nearest-x')
+    const target = host.interaction.resolvePointer(270, 266)
+    expect(target?.position).toEqual({ x: 120, y: 108 })
+    host.click(270, 266)
+    expect([target?.point.datum.id, ...host.selected]).toEqual(['B', 'B'])
+  })
+
+  it('gives paint order priority inside overlapping dots even at zero distance limit', () => {
+    const host = chart([a, { ...b, y: 44 }], 'nearest-x', {
+      maxFocusDistance: 0,
+    })
+    const target = host.interaction.resolvePointer(270, 130)
+    expect(target?.point.datum).toMatchObject({ id: 'B' })
+  })
+
+  it('measures the default distance from the edge of the painted dot', () => {
+    const host = chart([a], 'nearest', { maxFocusDistance: 5 })
+    // A is at (120,40), radius 5. Scene x = 130 and 131 are 5 and 6 px beyond the edge.
+    expect(host.interaction.resolvePointer(290, 130)?.point.datum).toBe(a)
+    expect(host.interaction.resolvePointer(292, 130)).toBeNull()
+  })
+
+  it.each(['native', 'controlled'])(
+    'keeps a stationary %s pointer on its datum when the scene halves in size',
+    (mode) => {
+      const host = chart(
+        [
+          { ...a, x: 80, y: 40 },
+          { ...b, x: 160, y: 80 },
+        ],
+        'nearest-x',
+      )
+      // Client (190,130) maps to (80,40) before the resize and (40,20) afterwards.
+      if (mode === 'native') host.move(190, 130)
+      else
+        host.interaction.setControlledFocus(
+          host.interaction.resolvePointer(190, 130),
+        )
+      expect(host.focused.at(-1)).toBe('A')
+      host.resize()
+      const fresh = host.interaction.resolvePointer(190, 130)
+      expect(fresh?.position).toEqual({ x: 40, y: 20 })
+      expect(fresh?.point.datum.id).toBe('A')
+      expect(host.focused.at(-1)).toBe('A')
+    },
+  )
+
+  it('moves right from the current column after hitting its second series', () => {
+    const host = chart(
+      [{ ...a, x: 40, id: 'L' }, a, c, { ...a, x: 200, id: 'R' }],
+      'group-x',
+    )
+    host.move(270, 210)
+    expect(host.focused.at(-1)).toBe('C')
+    host.key('ArrowRight')
+    host.key('Enter')
+    expect(host.selected).toEqual(['R'])
+  })
+
+  it('moves down from the current row after hitting its second series', () => {
+    const host = chart(
+      [
+        { ...a, y: 20, id: 'top' },
+        { ...a, x: 40, y: 80 },
+        c,
+        { ...a, y: 140, id: 'bottom' },
+      ],
+      'group-y',
+    )
+    host.move(270, 210)
+    expect(host.focused.at(-1)).toBe('C')
+    host.key('ArrowDown')
+    host.key('Enter')
+    expect(host.selected).toEqual(['bottom'])
+  })
+
+  it.each([false, true])(
+    'preserves the resolved group through hover, repaint, pin and resize (cursor %s)',
+    (cursor) => {
+      const host = chart([a, b, c], 'group-x', { cursor })
+      host.move(270, 190)
+      expect(host.text()).toBe('C,A')
+      host.move(270, 230)
+      const fresh = host.interaction.resolvePointer(270, 230)
+      expect(fresh?.points.map((p) => p.datum.id)).toEqual(['C', 'B'])
+      expect(host.text()).toBe('C,B')
+      host.refresh()
+      expect(host.text()).toBe('C,B')
+      host.key('Enter')
+      expect(host.text()).toBe('C,B')
+      host.resize()
+      expect(host.text()).toBe('C,B')
+      expect(host.focused).toEqual(['C'])
+      expect(host.groups).toEqual(['C,A', 'C,B'])
+    },
+  )
+
+  it('keeps the painted datum primary and chooses other series by pointer distance', () => {
+    const host = chart([a, b, c], 'group-x')
+    host.move(270, 218)
+    expect(host.text()).toBe('C,B')
+    host.move(270, 202)
+    expect(host.text()).toBe('C,A')
+    expect(host.focused).toEqual(['C'])
+  })
+
+  it('restores only current members of the resolved column on a different host', () => {
+    const first = chart([a, b, c], 'group-x')
+    const next = chart(
+      [a, { ...b, x: 180 }, c, { ...c, id: 'D', series: 'U', y: 140 }],
+      'group-x',
+    )
+    next.interaction.setControlledFocus(
+      first.interaction.resolvePointer(270, 230),
+      { pinned: true },
+    )
+    expect(next.text()).toBe('C,A,D')
+    expect(next.groups).toEqual(['C,A,D'])
+  })
+
+  it('preserves the controlled group when the host moves on screen', () => {
+    const host = chart([a, b, c], 'group-x')
+    const resolution = host.interaction.resolvePointer(270, 230)
+    expect(resolution?.point.datum.id).toBe('C')
+    host.interaction.setControlledFocus(resolution)
+    expect({
+      resolved: resolution?.points.map((p) => p.datum.id),
+      displayed: host.text(),
+      notified: host.groups,
+    }).toEqual({ resolved: ['C', 'B'], displayed: 'C,B', notified: ['C,B'] })
+    host.scroll()
+    expect(host.groups).toEqual(['C,B'])
+    expect(host.text()).toBe('C,B')
+  })
+
+  it('keeps the explicitly chosen point when focus is controlled without a pointer', () => {
+    const host = chart([a, b, c], 'group-x')
+    const target = host.interaction.resolvePointer(270, 290)
+    if (!target) throw new Error('Expected a hit at B')
+    host.interaction.setControlledFocus(target.point)
+    expect(host.text()).toBe('B,C')
+    host.interaction.setControlledFocus(null)
+    expect(host.groups).toEqual(['B,C', ''])
   })
 })
 

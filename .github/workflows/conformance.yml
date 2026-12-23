@@ -140,6 +140,10 @@ jobs:
           test -e "${summaries[0]}"
           cat "${summaries[@]}" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check rendered chart coordinates
+        if: matrix.shard == 1 && needs.select.outputs.mode != 'targeted'
+        run: pnpm test:coordinates
+
       - name: Upload conformance
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

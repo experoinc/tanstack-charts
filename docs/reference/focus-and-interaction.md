@@ -85,6 +85,11 @@ and click handling stops; keyboard navigation remains independent. Resolve and
 paint application-owned focus through `host.interaction` or the interaction
 controller reported by `onRender`.
 
+When the page scrolls, a controlled pointer resolution stays at the same
+position in the scene. On resize, the host scales that position with the
+scene. Native hover follows the browser pointer. Pin a tooltip to keep its
+datum selected across layout changes.
+
 ### Interaction geometry
 
 When neither `focus` nor `spatialIndex` is supplied, pointer resolution has two
@@ -168,8 +173,14 @@ const groupedDownloads = defineChart(definition, {
 | `group-x`   | Containing painted mark; otherwise nearest x, then nearest y at that x | One point per group sharing the semantic x value; primary point first | One representative per semantic x value |
 | `group-y`   | Containing painted mark; otherwise nearest y, then nearest x at that y | One point per group sharing the semantic y value; primary point first | One representative per semantic y value |
 
-Grouping compares semantic values, including dates by timestamp. Duplicate
-points with the same `group` value are reduced to one member in grouped focus.
+For `group-x`, the host chooses the point nearest the pointer’s y position
+in each series at the selected x. For `group-y`, it compares x positions
+instead. A direct hit on a painted mark fixes the primary point. Other series
+still use the pointer to break ties. The tooltip and `onFocusGroupChange`
+receive the same group, even when only a secondary member changes.
+
+Keyboard navigation and React Native accessibility actions advance from the
+current group regardless of which series the pointer selected.
 
 The equivalent `focusGroupX`, `focusGroupY`, `focusNearestX`, and `focusNearestY`
 strategy objects remain available from `@tanstack/charts/focus` for composition

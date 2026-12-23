@@ -697,6 +697,7 @@ describe('public package exports', () => {
       'cursorHost',
     ])
     expect(Object.keys(cursorHostModule).sort()).toEqual([
+      'chartPointFromNavigationOrder',
       'createChartCursorHostSession',
       'createFocusChartCursorState',
       'createFreeChartCursorState',

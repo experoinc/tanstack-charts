@@ -3,6 +3,32 @@ import { createInteractionAxis } from './interaction-axis-internal'
 import type { ResolvedScale } from './types'
 
 describe('createInteractionAxis', () => {
+  it.each([24, -16])(
+    'round-trips a scene position with %i px viewport translation',
+    (translate) => {
+      const axis = createInteractionAxis<number>({
+        axis: 'x',
+        sample: 0,
+        extent: [0, 100],
+        scale: {
+          ...scale(
+            (value) => Number(value) * 10,
+            (p) => p / 10,
+          ),
+          viewport: {
+            translate,
+            domain: [0, 10],
+            contentDomain: [0, 20],
+            map: (value) => Number(value) * 10 + translate,
+          },
+        },
+      })
+      expect(axis.position(4)).toBe(40 + translate)
+      expect(axis.invert(40 + translate)).toBe(4)
+      expect(axis.valueAt(40 + translate)).toBe(4)
+    },
+  )
+
   it('snaps to authored values and preserves their semantic order', () => {
     const values = ['low', 'middle', 'high'] as const
     const axis = createInteractionAxis({

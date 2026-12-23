@@ -264,6 +264,8 @@ function paintSvgFocus<
       focus && visible.size ? 'visible' : 'hidden',
     )
     element.querySelectorAll<SVGElement>('[data-ts-key]').forEach((child) => {
+      // Clip definitions are shared by visible marks and have no focus identity.
+      if (child.closest('defs')) return
       const key = child.dataset.tsKey
       child.setAttribute(
         'visibility',

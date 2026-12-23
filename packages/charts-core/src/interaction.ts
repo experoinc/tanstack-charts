@@ -1,4 +1,6 @@
+import type { ScenePx, ScalePx } from './coordinates-internal'
 import { focusNearestX, focusNearestY, focusGroupX, focusGroupY } from './focus'
+import { mappedFocusCoordinate } from './focus-coordinate-internal'
 import { findContainingScenePoint } from './nearest'
 import type {
   ChartFocusMode,
@@ -6,6 +8,7 @@ import type {
   ChartPoint,
   ChartScene,
   ChartValue,
+  ResolvedScale,
 } from './types'
 
 /** Resolves built-in focus names without importing cursor or platform code. */
@@ -60,9 +63,9 @@ export function resolveChartPointerFocus<
   ) {
     const contained = findContainingScenePoint(scene, x, y)
     if (contained) {
-      return contained.point
-        ? strategy.group(points, { point: contained.point })
-        : []
+      if (!contained.point) return []
+      const context = { point: contained.point, pointer: { x, y } }
+      return strategy.group(points, context)
     }
   }
   return strategy.resolve(points, { x, y, maxDistance })
@@ -132,9 +135,19 @@ export function chartPointFromNavigationOrder<
   points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
   current: ChartPoint<TDatum, TXValue, TYValue> | null,
   key: string,
+  strategy?: ChartFocusStrategy<TDatum, TXValue, TYValue>,
 ): ChartPoint<TDatum, TXValue, TYValue> | null | undefined {
+  // Grouped navigation keeps one representative per coordinate. The pointer
+  // may have selected a different series at that coordinate.
+  const axis =
+    strategy === focusGroupX ? 'x' : strategy === focusGroupY ? 'y' : null
   const currentIndex = current
-    ? points.findIndex((point) => sameChartPointIdentity(point, current))
+    ? points.findIndex((point) =>
+        axis
+          ? mappedFocusCoordinate(point, axis) ===
+            mappedFocusCoordinate(current, axis)
+          : sameChartPointIdentity(point, current),
+      )
     : -1
   let nextIndex: number
   switch (key) {
@@ -255,4 +268,12 @@ function sameChartValue(left: ChartValue, right: ChartValue) {
   return left instanceof Date && right instanceof Date
     ? left.getTime() === right.getTime()
     : Object.is(left, right)
+}
+
+/** Scale inversion expects the untranslated coordinate, even during a pan. */
+export function scalePosition(
+  scale: ResolvedScale,
+  position: ScenePx,
+): ScalePx {
+  return position - (scale.viewport?.translate ?? 0)
 }

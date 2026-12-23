@@ -1,3 +1,9 @@
+import type {
+  ClientPx,
+  ClientPosition,
+  ScenePx,
+  ScenePosition,
+} from './coordinates-internal'
 import { createChartRuntime } from './runtime'
 import { resolveChartHostTabIndex } from './adapter-shared'
 import { createDomTextMeasurer } from './dom-text'
@@ -44,7 +50,6 @@ import type {
   ChartSpatialIndex,
   ChartTooltipInput,
   ChartTooltipOptions,
-  ChartTooltipPosition,
   ChartMotionTransition,
   ChartValue,
   SceneNode,
@@ -132,13 +137,24 @@ export function mountChartRenderer<
   let options = initialOptions
   let scene!: ChartScene<TDatum, TXValue, TYValue>
   let interactionScene!: ChartScene<TDatum, TXValue, TYValue>
-  let focusedPoint: ChartPoint<TDatum, TXValue, TYValue> | null = null
-  let notifiedPoints: readonly ChartPoint<TDatum, TXValue, TYValue>[] = []
-  let focusSource: ChartFocusSource = 'pointer'
+  type Point = ChartPoint<TDatum, TXValue, TYValue>
+  type Points = readonly Point[]
+  // The primary alone cannot recover which member of each series was hit.
+  const active: {
+    points: Points
+    source: ChartFocusSource
+    owner: FocusOwner | null
+    position: ScenePosition | null
+    client?: ClientPosition
+    pinned: boolean
+  } = {
+    points: [],
+    source: 'pointer',
+    owner: null,
+    position: null,
+    pinned: false,
+  }
   let emphasisFocus: ChartFocusState<TDatum, TXValue, TYValue> | undefined
-  let focusOwner: FocusOwner | null = null
-  let pointerPosition: ChartTooltipPosition | null = null
-  let pinnedKey: string | null = null
   let observer: ResizeObserver | undefined
   let observedContentSize:
     { width: number | undefined; height: number | undefined } | undefined
@@ -188,7 +204,7 @@ export function mountChartRenderer<
   const render = (refreshText = false, reason: HostRenderReason = 'update') => {
     if (destroyed) return
     if (refreshText && !options.measureText) domText.refresh()
-    const previousFocusedPoint = focusedPoint
+    const previousScene = scene
     const previousCursorPresentation = cursorPresentation
     const previousCursorBinding = renderedCursorBinding
     scene = createHostedScene(createScene())
@@ -230,7 +246,6 @@ export function mountChartRenderer<
     }
     syncHostControls()
     hasRendered = true
-    const presentedPoints = interactionPoints()
     spatialIndex =
       options.definition.focus === false
         ? undefined
@@ -241,49 +256,33 @@ export function mountChartRenderer<
     const nextCursorBinding = cursorBinding()
     renderedCursorBinding = nextCursorBinding
     if (nextCursorBinding) {
-      applyCursorState(true)
+      applyCursorState()
     } else if (previousCursorBinding) {
       cursorPresentation = null
-      focusedPoint = null
-      pinnedKey = null
-      pointerPosition = null
-      focusOwner = null
-      paintFocus(null, [])
-      if (previousFocusedPoint) {
-        notifyFocus(null, [])
-      }
+      active.position = null
+      active.owner = null
+      commitFocus([], true)
     } else {
       cursorPresentation = null
-      const trackedPointer =
-        (focusOwner === 'pointer' ||
-          (focusOwner === 'controlled' && focusSource === 'pointer')) &&
-        pinnedKey === null
-          ? pointerPosition
-          : null
-      const nextFocusedPoints = trackedPointer
-        ? resolvePointerFocus(trackedPointer.x, trackedPointer.y, maxDistance())
-        : previousFocusedPoint
-          ? (() => {
-              const restored = restoreChartFocusPoint(
-                presentedPoints,
-                previousFocusedPoint,
-              )
-              return restored
-                ? focusPointsForPoint(restored, presentedPoints)
-                : []
-            })()
-          : []
-      const nextFocusedPoint = nextFocusedPoints[0] ?? null
-      focusedPoint = nextFocusedPoint
-      if (!nextFocusedPoint) pinnedKey = null
-      if (
-        previousFocusedPoint ||
-        nextFocusedPoint ||
-        previousCursorPresentation
-      ) {
-        if (!trackedPointer) focusSource = 'restored'
-        paintFocus(nextFocusedPoint, nextFocusedPoints)
-        notifyFocus(nextFocusedPoint, nextFocusedPoints)
+      const { position, client } = active
+      const tracking = position && !active.pinned && active.source === 'pointer'
+      if (tracking) {
+        if (active.owner === 'pointer' && client) {
+          active.position = interaction.clientToScene(client.x, client.y)
+        } else {
+          // Controlled focus belongs to the scene, independent of page scroll.
+          active.position = {
+            x: (position.x * scene.width) / previousScene.width,
+            y: (position.y * scene.height) / previousScene.height,
+          }
+        }
+      }
+      const points = tracking
+        ? pointsAtPosition(active.position)
+        : restoreFocus(interactionPoints())
+      if (active.points.length || points.length || previousCursorPresentation) {
+        if (!tracking) active.source = 'restored'
+        commitFocus(points, true)
       }
     }
     const onRender = options.onRender
@@ -443,7 +442,7 @@ export function mountChartRenderer<
 
   const cursorIsPinned = () => cursorSession?.getState()?.pinned === true
 
-  const interactionIsPinned = () => pinnedKey !== null || cursorIsPinned()
+  const interactionIsPinned = () => active.pinned || cursorIsPinned()
 
   const configureCursorController = () => {
     const nextBinding = cursorBinding()
@@ -470,125 +469,102 @@ export function mountChartRenderer<
     cursorMatch = nextMatch
     cursorExtension = nextBinding?.use
     unsubscribeCursor = cursorSession?.subscribe(() => {
-      if (!destroyed && hasRendered) applyCursorState(false)
+      if (!destroyed && hasRendered) applyCursorState()
     })
   }
 
-  const applyCursorState = (notifyRestored: boolean) => {
+  const applyCursorState = () => {
     const binding = cursorBinding()
-    if (!binding) {
-      cursorPresentation = null
-      return
-    }
     const session = cursorSession
-    if (!session) return
+    if (!binding || !session) return
     const state = session.getState()
-    if (state?.source !== 'pointer' || !session.owns(state)) {
-      pointerPosition = null
+    const local = session.owns(state)
+    if (state?.source !== 'pointer' || !local) {
+      active.position = null
     }
     cursorPresentation = session.resolvePresentation(scene, binding, state)
-    const previous = focusedPoint
-    if (binding.mode === 'focus') {
-      const focus = resolveChartFocusStrategy(options.definition.focus)
-      const points = session.resolveFocus(
-        interactionPoints(),
-        binding,
-        state,
-        focus,
-      )
-      const point = points[0] ?? null
-      if (state) focusSource = state.source
-      pinnedKey = state?.pinned && point ? point.key : null
-      focusedPoint = point
-      paintFocus(point, points)
-      if (
-        !sameChartPointIdentity(previous, point) ||
-        (notifyRestored && (previous !== null || point !== null))
-      ) {
-        notifyFocus(point, points)
-      }
+    active.pinned = state?.pinned ?? false
+    if (state) active.source = state.source
+    if (binding.mode === 'free') {
+      commitFocus([], true)
       return
     }
-
-    pinnedKey = null
-    focusedPoint = null
-    paintFocus(null, [])
-    if (previous) {
-      notifyFocus(null, [])
+    if (local && publishing) {
+      commitFocus(publishing, true)
+      return
     }
-  }
-
-  const publishFocusCursor = (
-    points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
-    pinned = interactionIsPinned(),
-  ) => {
-    const binding = cursorBinding()
-    if (binding?.mode !== 'focus') return false
-    const session = cursorSession
-    if (!session) return false
-    const point = points[0]
-    if (!point) {
-      session.clearOwnedTransient()
-      return true
-    }
-    session.publish(
-      session.createFocusState(scene, binding, {
-        primary: point,
-        group: points,
-        source: focusSource,
-        pinned,
-      }),
+    const points = interactionPoints()
+    const group = session.resolveFocus(
+      points,
+      binding,
+      state,
+      resolveChartFocusStrategy(options.definition.focus),
     )
-    return true
+    commitFocus(
+      local && group[0]
+        ? focusPointsForPoint(group[0], points, active.points)
+        : group,
+      true,
+    )
   }
 
-  const updateFocus = (
-    points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
-    forcePaint = false,
-  ) => {
-    const point = points[0] ?? null
-    if (publishFocusCursor(points)) return
-    if (sameChartPointIdentity(point, focusedPoint)) {
-      focusedPoint = point
-      if (forcePaint) paintFocus(point, points)
+  // The cursor store broadcasts a semantic value. Only its originating host
+  // can use the exact local group during the synchronous notification.
+  let publishing: Points | undefined
+  const updateFocus = (points: Points, forcePaint = false) => {
+    const binding = cursorBinding()
+    const session = cursorSession
+    if (binding?.mode !== 'focus' || !session) {
+      commitFocus(points, forcePaint)
       return
     }
-    focusedPoint = point
-    paintFocus(point, points)
-    notifyFocus(point, points)
+    const primary = points[0]
+    if (!primary) {
+      session.clearOwnedTransient()
+      return
+    }
+    publishing = points
+    try {
+      session.publish(
+        session.createFocusState(scene, binding, {
+          primary,
+          group: points,
+          source: active.source,
+          pinned: interactionIsPinned(),
+        }),
+      )
+    } finally {
+      publishing = undefined
+    }
   }
 
-  const notifyFocus = (
-    point: ChartPoint<TDatum, TXValue, TYValue> | null,
-    points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
-  ) => {
-    const previous = notifiedPoints
-    let groupChanged = previous.length !== points.length
-    if (options.onFocusGroupChange && !groupChanged) {
-      for (let index = 0; index < points.length; index++) {
-        if (!sameFocusObservation(previous[index]!, points[index]!)) {
-          groupChanged = true
-          break
-        }
-      }
-    }
+  const commitFocus = (points: Points, forcePaint: boolean) => {
+    const previous = active.points
+    const changed =
+      previous.length !== points.length ||
+      points.some(
+        (point, index) => !sameFocusObservation(point, previous[index] ?? null),
+      )
     // Store the observation before callbacks, which can synchronously update us.
-    notifiedPoints = points
-    if (!sameFocusObservation(previous[0] ?? null, point)) {
-      options.onFocusChange?.(point)
+    active.points = points
+    if (!points.length) active.pinned = false
+    if (changed || forcePaint) paintFocus()
+    if (!sameFocusObservation(previous[0] ?? null, points[0] ?? null)) {
+      options.onFocusChange?.(points[0] ?? null)
     }
-    if (groupChanged) options.onFocusGroupChange?.(points)
+    if (changed) options.onFocusGroupChange?.(points)
   }
 
   const dismissTooltip = () => {
     const binding = cursorBinding()
-    if (!focusedPoint && !pinnedKey && !cursorSession?.getState()) return
+    if (!active.points[0] && !active.pinned && !cursorSession?.getState())
+      return
     const restoreFocus = Boolean(
       tooltipInstance?.contains(container.ownerDocument.activeElement),
     )
-    pinnedKey = null
-    pointerPosition = null
-    focusOwner = null
+    active.pinned = false
+    active.position = null
+    active.owner = null
     if (binding) cursorSession?.clear()
     else updateFocus([])
     const element = surface?.element
@@ -603,48 +579,33 @@ export function mountChartRenderer<
     }
   }
 
-  const paintFocus = (
-    point: ChartPoint<TDatum, TXValue, TYValue> | null,
-    points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
-    updateTooltip = true,
-  ) => {
+  const paintFocus = (updateTooltip = true) => {
+    const { points: group, source } = active
+    const primary = group[0]
+    const focus = primary
+      ? { primary, group, source, pinned: interactionIsPinned() }
+      : null
     paintingFocus = true
     let paintedScene: ChartScene<TDatum, TXValue, TYValue> | void
     try {
-      const focus = point
-        ? {
-            primary: point,
-            group: points,
-            source: focusSource,
-            pinned: interactionIsPinned(),
-          }
-        : null
       paintedScene = emphasisFocus
-        ? surface?.paintFocus(focus, pointerPosition, cursorPresentation, {
+        ? surface?.paintFocus(focus, active.position, cursorPresentation, {
             stateFocus: emphasisFocus,
           })
         : hasCursorPresentation
-          ? surface?.paintFocus(focus, pointerPosition, cursorPresentation)
-          : surface?.paintFocus(focus, pointerPosition)
+          ? surface?.paintFocus(focus, active.position, cursorPresentation)
+          : surface?.paintFocus(focus, active.position)
     } finally {
       paintingFocus = false
     }
     interactionScene = paintedScene ?? scene
-    if (updateTooltip) paintTooltip(point, points)
+    if (updateTooltip) paintTooltip(focus)
   }
 
-  const resolveClientPointer = (clientX: number, clientY: number) => {
-    const position = surface?.clientToScene?.(scene, clientX, clientY)
-    if (!position) return null
-    return {
-      position,
-      points: resolvePointerFocus(position.x, position.y, maxDistance()),
-    }
-  }
-  const pointsAtPointer = (clientX: number, clientY: number) => {
-    const resolved = resolveClientPointer(clientX, clientY)
-    pointerPosition = resolved?.position ?? null
-    return resolved?.points ?? []
+  const pointsAtPosition = (position: ScenePosition | null) =>
+    position ? resolvePointerFocus(position.x, position.y, maxDistance()) : []
+  const pointsAtPointer = (clientX: ClientPx, clientY: ClientPx) => {
+    return pointsAtPosition(scenePositionAtPointer(clientX, clientY))
   }
   const interaction: ChartInteractionController<TDatum, TXValue, TYValue> = {
     clientToScene(clientX, clientY) {
@@ -652,79 +613,51 @@ export function mountChartRenderer<
       return surface?.clientToScene?.(scene, clientX, clientY) ?? null
     },
     resolvePointer(clientX, clientY) {
-      if (destroyed) return null
-      const resolved = resolveClientPointer(clientX, clientY)
-      const point = resolved?.points[0]
-      return resolved && point
-        ? {
-            position: resolved.position,
-            point,
-            points: resolved.points,
-          }
-        : null
+      const position = interaction.clientToScene(clientX, clientY)
+      const points = pointsAtPosition(position)
+      const point = points[0]
+      return position && point ? { position, point, points } : null
     },
     setControlledFocus(target, controlledOptions = {}) {
       if (destroyed) return
-      focusOwner = 'controlled'
-      if (!target) {
-        focusSource = controlledOptions.source ?? 'programmatic'
-        pointerPosition = null
-        pinnedKey = null
-        updateFocus([])
-        focusOwner = null
-        return
-      }
-
-      let resolution: ChartPointerResolution<TDatum, TXValue, TYValue> | null
-      let targetPoint: ChartPoint<TDatum, TXValue, TYValue>
-      if (isPointerResolution(target)) {
-        resolution = target
-        targetPoint = target.point
-      } else {
-        resolution = null
-        targetPoint = target
-      }
-      focusSource =
-        controlledOptions.source ??
-        (resolution === null ? 'programmatic' : 'pointer')
+      active.owner = target ? 'controlled' : null
       const points = interactionPoints()
-      const point = restoreChartFocusPoint(points, targetPoint)
-      pointerPosition = resolution?.position ?? null
-      if (!point) {
-        pinnedKey = null
-        updateFocus([])
-        focusOwner = null
-        return
-      }
-
-      const focusPoints = focusPointsForPoint(point, points)
-      pinnedKey =
-        controlledOptions.pinned &&
+      const resolved = target && isPointerResolution(target)
+      active.source =
+        controlledOptions.source ?? (resolved ? 'pointer' : 'programmatic')
+      active.position = resolved ? target.position : null
+      const point =
+        target &&
+        restoreChartFocusPoint(points, resolved ? target.point : target)
+      active.pinned =
+        !!controlledOptions.pinned &&
         (tooltipIsSticky() || cursorBinding()?.pin === true)
-          ? point.key
-          : null
-      if (sameChartPointIdentity(point, focusedPoint)) {
-        focusedPoint = point
-        paintFocus(point, focusPoints)
-        return
-      }
-      updateFocus(focusPoints)
+      updateFocus(
+        point
+          ? focusPointsForPoint(
+              point,
+              points,
+              resolved ? target.points : undefined,
+            )
+          : [],
+        true,
+      )
     },
   }
 
-  const scenePositionAtPointer = (clientX: number, clientY: number) => {
-    const position = surface?.clientToScene?.(scene, clientX, clientY)
-    pointerPosition = position ?? null
-    return position
+  const scenePositionAtPointer = (clientX: ClientPx, clientY: ClientPx) => {
+    active.client = { x: clientX, y: clientY }
+    active.position = interaction.clientToScene(clientX, clientY)
+    return active.position
   }
 
-  const updateFreeCursorAtPointer = (clientX: number, clientY: number) => {
+  const updateFreeCursorAtPointer = (clientX: ClientPx, clientY: ClientPx) => {
     const binding = cursorBinding()
     if (binding?.mode !== 'free') return false
     if (cursorIsPinned()) return true
     const position = scenePositionAtPointer(clientX, clientY)
     if (!position || !plotContains(scene, position)) {
-      pointerPosition = null
+      active.position = null
       cursorSession?.clearOwnedTransient()
       return true
     }
@@ -739,14 +672,14 @@ export function mountChartRenderer<
   const handlePointerMove = (event: PointerEvent) => {
     if (controlContains(event.target)) {
       if (!interactionIsPinned()) {
-        pointerPosition = null
+        active.position = null
         updateFocus([])
       }
       return
     }
     if (options.definition.pointer === false || interactionIsPinned()) return
-    focusOwner = 'pointer'
-    focusSource = 'pointer'
+    active.owner = 'pointer'
+    active.source = 'pointer'
     if (updateFreeCursorAtPointer(event.clientX, event.clientY)) return
     updateFocus(
       pointsAtPointer(event.clientX, event.clientY),
@@ -756,51 +689,40 @@ export function mountChartRenderer<
 
   const handlePointerDown = (event: PointerEvent) => {
     if (options.definition.pointer === false || interactionIsPinned()) return
-    focusOwner = 'pointer'
-    focusSource = 'pointer'
+    active.owner = 'pointer'
+    active.source = 'pointer'
     updateFreeCursorAtPointer(event.clientX, event.clientY)
   }
 
-  const clearPointerFocus = ({ relatedTarget }: MouseEvent | PointerEvent) => {
+  const clearTransient = (
+    owner: FocusOwner,
+    relatedTarget: EventTarget | null,
+  ) => {
     if (
-      options.definition.pointer !== false &&
-      focusOwner === 'pointer' &&
-      !interactionIsPinned() &&
-      !(
-        view &&
+      active.owner !== owner ||
+      interactionIsPinned() ||
+      (view &&
         relatedTarget instanceof view.Node &&
-        container.contains(relatedTarget)
-      )
-    ) {
-      pointerPosition = null
-      const binding = cursorBinding()
-      if (binding) cursorSession?.clearOwnedTransient()
-      else updateFocus([])
-      focusOwner = null
-    }
+        container.contains(relatedTarget))
+    )
+      return
+    active.position = null
+    active.owner = null
+    if (cursorSession) cursorSession.clearOwnedTransient()
+    else updateFocus([])
   }
-  const clearKeyboardFocus = ({ relatedTarget }: FocusEvent) => {
-    if (
-      focusOwner === 'keyboard' &&
-      !pinnedKey &&
-      !(
-        view &&
-        relatedTarget instanceof view.Node &&
-        container.contains(relatedTarget)
-      )
-    ) {
-      pointerPosition = null
-      const binding = cursorBinding()
-      if (binding) cursorSession?.clearOwnedTransient()
-      else updateFocus([])
-      focusOwner = null
-    }
+  const clearPointerFocus = (event: MouseEvent | PointerEvent) => {
+    if (options.definition.pointer !== false)
+      clearTransient('pointer', event.relatedTarget)
+  }
+  const clearKeyboardFocus = (event: FocusEvent) => {
+    clearTransient('keyboard', event.relatedTarget)
   }
 
   const dismissPinnedInteractionOutside = (event: PointerEvent) => {
     if (
       options.definition.pointer === false ||
-      pinnedKey === null ||
+      !active.pinned ||
       cursorIsPinned()
     ) {
       return
@@ -837,7 +759,7 @@ export function mountChartRenderer<
     if (activeTooltip && originatedInTooltip) {
       return
     }
-    focusOwner = 'pointer'
+    active.owner = 'pointer'
     const binding = cursorBinding()
     if (binding?.mode === 'free') {
       const state = cursorSession?.getState()
@@ -856,35 +778,23 @@ export function mountChartRenderer<
       return
     }
     const points = pointsAtPointer(event.clientX, event.clientY)
-    focusSource = 'pointer'
+    active.source = 'pointer'
     const point = points[0] ?? null
-    let pinChanged = false
     const canPin = tooltipIsSticky() || binding?.pin === true
-    if (canPin) {
-      if (interactionIsPinned()) {
-        pinnedKey = null
-        pinChanged = true
-        if (binding) cursorSession?.clear()
-      } else if (point) {
-        pinnedKey = point.key
-        pinChanged = true
-      }
-    }
-    if (!(binding && canPin && pinChanged && !pinnedKey)) {
-      updateFocus(points, pinChanged)
-    }
+    const unpin = canPin && interactionIsPinned()
+    if (canPin) active.pinned = !unpin && !!point
+    if (binding && unpin) cursorSession?.clear()
+    else updateFocus(points, unpin || active.pinned)
     options.definition.selection?.change(point, 'pointer')
     options.onSelect?.(point)
   }
   const handleKeyDown = (event: KeyboardEvent) => {
     if (controlContains(event.target)) return
     const binding = cursorBinding()
-    if (event.key === 'Escape' && cursorSession?.getState()) {
-      event.preventDefault()
-      dismissTooltip()
-      return
-    }
-    if (event.key === 'Escape' && pinnedKey) {
+    if (
+      event.key === 'Escape' &&
+      (active.pinned || cursorSession?.getState())
+    ) {
       event.preventDefault()
       dismissTooltip()
       return
@@ -895,21 +805,21 @@ export function mountChartRenderer<
     const points = interactionPoints()
     if (!points.length) return
     if (event.key === 'Enter' || event.key === ' ') {
-      if (!focusedPoint) return
+      const point = active.points[0]
+      if (!point) return
       event.preventDefault()
-      const point = focusedPoint
       const canPin = tooltipIsSticky() || binding?.pin === true
       if (binding?.mode === 'focus' && canPin) {
         if (interactionIsPinned()) {
-          pinnedKey = null
+          active.pinned = false
           cursorSession?.clear()
         } else {
-          pinnedKey = point.key
-          publishFocusCursor(focusPointsForPoint(point), true)
+          active.pinned = true
+          updateFocus(active.points, true)
         }
       } else if (tooltipIsSticky()) {
-        pinnedKey = pinnedKey ? null : point.key
-        paintFocus(point, focusPointsForPoint(point))
+        active.pinned = !active.pinned
+        paintFocus()
       }
       options.definition.selection?.change(point, 'keyboard')
       options.onSelect?.(point)
@@ -919,21 +829,22 @@ export function mountChartRenderer<
     const point = focus
       ? chartPointFromNavigationOrder(
           focus.navigation(points),
-          focusedPoint,
+          active.points[0] ?? null,
           event.key,
+          focus,
         )
-      : chartPointFromSceneOrder(points, focusedPoint, event.key)
+      : chartPointFromSceneOrder(points, active.points[0] ?? null, event.key)
     if (point === undefined) return
     event.preventDefault()
-    pointerPosition = null
-    focusOwner = 'keyboard'
-    focusSource = 'keyboard'
+    active.position = null
+    active.owner = 'keyboard'
+    active.source = 'keyboard'
     updateFocus(point ? focusPointsForPoint(point) : [])
   }
   const handleFocus = (event: FocusEvent) => {
     if (controlContains(event.target)) {
-      if (!pinnedKey) {
-        pointerPosition = null
+      if (!active.pinned) {
+        active.position = null
         updateFocus([])
       }
       return
@@ -946,16 +857,16 @@ export function mountChartRenderer<
       options.definition.keyboard !== false &&
       cursorBinding()?.mode !== 'free' &&
       event.target === surface?.element &&
-      !focusedPoint
+      !active.points[0]
     ) {
       const focus = resolveRendererFocusStrategy(options.definition.focus)
       const points = interactionPoints()
       const point = focus
         ? focus.navigation(points)[0]
         : chartPointFromSceneOrder(points, null, 'Home')
-      pointerPosition = null
-      focusOwner = 'keyboard'
-      focusSource = 'keyboard'
+      active.position = null
+      active.owner = 'keyboard'
+      active.source = 'keyboard'
       updateFocus(point ? focusPointsForPoint(point) : [])
     }
   }
@@ -1039,18 +950,18 @@ export function mountChartRenderer<
       const pointerDisabled =
         options.definition.pointer !== false &&
         nextOptions.definition.pointer === false &&
-        focusOwner === 'pointer'
+        active.owner === 'pointer'
       options = nextOptions
       configurePointerEvent()
       configureCursorController()
       syncTooltip()
       if (pointerDisabled) {
-        pointerPosition = null
-        pinnedKey = null
-        focusOwner = null
+        active.position = null
+        active.pinned = false
+        active.owner = null
         updateFocus([])
       }
-      if (!tooltipIsSticky()) pinnedKey = null
+      if (!tooltipIsSticky()) active.pinned = false
       if (needsRender) {
         render(
           false,
@@ -1058,9 +969,9 @@ export function mountChartRenderer<
         )
       } else {
         if (cursorBinding()) {
-          applyCursorState(false)
-        } else if (focusedPoint) {
-          paintFocus(focusedPoint, focusPointsForPoint(focusedPoint))
+          applyCursorState()
+        } else if (active.points[0]) {
+          paintFocus()
         }
       }
       if (observerChanged) configureObserver()
@@ -1172,11 +1083,7 @@ export function mountChartRenderer<
       throw new TypeError('Renderer does not support independent state focus')
     }
     emphasisFocus = focus ?? undefined
-    paintFocus(
-      focusedPoint,
-      focusedPoint ? focusPointsForPoint(focusedPoint) : [],
-      false,
-    )
+    paintFocus(false)
   }
 
   function destroyHostControls() {
@@ -1194,9 +1101,9 @@ export function mountChartRenderer<
   }
 
   function resolvePointerFocus(
-    x: number,
-    y: number,
-    maxDistance: number,
+    x: ScenePx,
+    y: ScenePx,
+    maxDistance: ScenePx,
   ): readonly ChartPoint<TDatum, TXValue, TYValue>[] {
     const points = interactionPoints()
     const focus = resolveRendererFocusStrategy(options.definition.focus)
@@ -1231,14 +1138,23 @@ export function mountChartRenderer<
   }
 
   function focusPointsForPoint(
-    point: ChartPoint<TDatum, TXValue, TYValue>,
+    point: Point,
     points = interactionPoints(),
-  ): readonly ChartPoint<TDatum, TXValue, TYValue>[] {
+    previous?: Points,
+  ): Points {
+    const context = { point, previous }
     return (
-      resolveRendererFocusStrategy(options.definition.focus)?.group(points, {
-        point,
-      }) ?? [point]
+      resolveRendererFocusStrategy(options.definition.focus)?.group(
+        points,
+        context,
+      ) ?? [point]
     )
+  }
+
+  function restoreFocus(points: Points): Points {
+    const primary = active.points[0]
+    const restored = primary && restoreChartFocusPoint(points, primary)
+    return restored ? focusPointsForPoint(restored, points, active.points) : []
   }
 
   function subscribeToPresentation() {
@@ -1252,24 +1168,23 @@ export function mountChartRenderer<
   ) {
     if (destroyed || renderingSurface || paintingFocus) return
     if (cursorBinding()) {
-      applyCursorState(false)
+      applyCursorState()
       return
     }
-    if (pointerPosition && pinnedKey === null) {
+    if (active.position && !active.pinned) {
       updateFocus(
         resolvePointerFocus(
-          pointerPosition.x,
-          pointerPosition.y,
+          active.position.x,
+          active.position.y,
           maxDistance(),
         ),
         true,
       )
       return
     }
-    if (!focusedPoint) return
-    const visiblePoints = viewportInteractionPoints(scene, points)
-    const point = restoreChartFocusPoint(visiblePoints, focusedPoint)
-    updateFocus(point ? focusPointsForPoint(point, visiblePoints) : [], true)
+    if (active.points.length) {
+      updateFocus(restoreFocus(viewportInteractionPoints(scene, points)), true)
+    }
   }
 
   function maxDistance() {
@@ -1277,11 +1192,10 @@ export function mountChartRenderer<
   }
 
   function paintTooltip(
-    point: ChartPoint<TDatum, TXValue, TYValue> | null,
-    points: readonly ChartPoint<TDatum, TXValue, TYValue>[],
+    focus: ChartFocusState<TDatum, TXValue, TYValue> | null,
   ) {
     const input = resolveTooltipInput(options.definition.tooltip)
-    if (!input || !point || !surface) {
+    if (!input || !focus || !surface) {
       tooltipInstance?.hide()
       return
     }
@@ -1306,18 +1220,13 @@ export function mountChartRenderer<
     const instance = tooltipInstance
     instance.update(input.options)
     instance.paint({
-      point,
-      points,
+      point: focus.primary,
+      points: focus.group,
       scene,
       surface,
-      pointer: pointerPosition,
-      focus: {
-        primary: point,
-        group: points,
-        source: focusSource,
-        pinned: interactionIsPinned(),
-      },
-      pinned: interactionIsPinned(),
+      pointer: active.position,
+      focus,
+      pinned: focus.pinned,
     })
   }
 
@@ -1485,10 +1394,7 @@ function resolveRendererFocusStrategy<
   return resolveChartFocusStrategy(focus)
 }
 
-function plotContains(
-  scene: ChartScene,
-  position: Readonly<{ x: number; y: number }>,
-) {
+function plotContains(scene: ChartScene, position: Readonly<ScenePosition>) {
   return (
     position.x >= scene.chart.x &&
     position.x <= scene.chart.x + scene.chart.width &&

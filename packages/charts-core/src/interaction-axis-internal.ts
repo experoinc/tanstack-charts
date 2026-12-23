@@ -1,4 +1,6 @@
+import type { ScenePx } from './coordinates-internal'
 import { valueKey } from './scales'
+import { scalePosition } from './interaction'
 import type { ChartValue, ResolvedScale } from './types'
 
 export interface InteractionAxis<TValue extends ChartValue> {
@@ -6,10 +8,10 @@ export interface InteractionAxis<TValue extends ChartValue> {
   readonly extent: readonly [number, number]
   readonly values?: readonly TValue[]
   readonly positions?: readonly number[]
-  position: (value: TValue) => number
+  position: (value: TValue) => ScenePx
   /** Inverts a continuous scale without clamping to the interaction extent. */
-  invert: (position: number) => TValue
-  valueAt: (position: number) => TValue
+  invert: (position: ScenePx) => TValue
+  valueAt: (position: ScenePx) => TValue
   order: (first: TValue, second: TValue) => readonly [TValue, TValue]
   indexOf: (value: TValue) => number
   at: (index: number) => TValue
@@ -40,6 +42,15 @@ export function createInteractionAxis<TValue extends ChartValue>(
     throw new TypeError(`The ${axis}-axis interaction extent must be finite`)
   }
   const extent = [minimum, maximum] as const
+  const position = (value: TValue): ScenePx => {
+    const pixel: number = (scale.viewport ?? scale).map(value)
+    if (!Number.isFinite(pixel)) {
+      throw new TypeError(
+        `The ${axis}-axis interaction value must map to a finite position`,
+      )
+    }
+    return pixel
+  }
   const values = options.values?.map(cloneValue)
   let indexByKey: Map<string, number> | undefined
   let positions: readonly number[] | undefined
@@ -66,7 +77,7 @@ export function createInteractionAxis<TValue extends ChartValue>(
         )
       }
       indices.set(key, index)
-      return mappedPosition(scale, value, axis)
+      return position(value)
     })
     assertMonotonePositions(positions, axis)
     indexByKey = indices
@@ -96,7 +107,7 @@ export function createInteractionAxis<TValue extends ChartValue>(
     const bounded = Math.max(0, Math.min(values.length - 1, index))
     return cloneValue(values[bounded]!)
   }
-  const invert = (position: number) => {
+  const invert = (position: ScenePx) => {
     if (values || !scale.invert) {
       throw new TypeError(
         `The ${axis}-axis interaction requires a continuous scale inversion`,
@@ -107,7 +118,7 @@ export function createInteractionAxis<TValue extends ChartValue>(
         `The ${axis}-axis interaction position must be finite`,
       )
     }
-    const value = scale.invert(position)
+    const value = scale.invert(scalePosition(scale, position))
     assertValue(value, `The ${axis}-axis scale inversion`)
     if (valueKind(value) !== valueKind(sample)) {
       throw new TypeError(
@@ -122,9 +133,7 @@ export function createInteractionAxis<TValue extends ChartValue>(
     extent,
     ...(values ? { values } : {}),
     ...(positions ? { positions } : {}),
-    position(value) {
-      return mappedPosition(scale, value, axis)
-    },
+    position,
     invert,
     valueAt(position) {
       const bounded = clampPosition(position)
@@ -134,19 +143,13 @@ export function createInteractionAxis<TValue extends ChartValue>(
       return invert(bounded)
     },
     order(first, second) {
-      if (values) {
-        const firstIndex = indexOf(first)
-        const secondIndex = indexOf(second)
-        if (firstIndex < 0 || secondIndex < 0) {
-          throw new TypeError(
-            `The ${axis}-axis interaction range must use an explicit value`,
-          )
-        }
-        return firstIndex <= secondIndex
-          ? [cloneValue(first), cloneValue(second)]
-          : [cloneValue(second), cloneValue(first)]
-      }
-      return numericValue(first) <= numericValue(second)
+      const a = values ? indexOf(first) : numericValue(first)
+      const b = values ? indexOf(second) : numericValue(second)
+      if (values && (a < 0 || b < 0))
+        throw new TypeError(
+          `The ${axis}-axis interaction range must use an explicit value`,
+        )
+      return a <= b
         ? [cloneValue(first), cloneValue(second)]
         : [cloneValue(second), cloneValue(first)]
     },
@@ -192,10 +195,8 @@ function assertMonotonePositions(
   axis: 'x' | 'y',
 ) {
   if (positions.length < 2) return
-  const firstDelta = positions[1]! - positions[0]!
-  if (firstDelta === 0) nonmonotone(axis)
-  const direction = Math.sign(firstDelta)
-  for (let index = 2; index < positions.length; index += 1) {
+  const direction = Math.sign(positions.at(-1)! - positions[0]!)
+  for (let index = 1; index < positions.length; index++) {
     const delta = positions[index]! - positions[index - 1]!
     if (!delta || Math.sign(delta) !== direction) nonmonotone(axis)
   }
@@ -205,20 +206,6 @@ function nonmonotone(axis: 'x' | 'y'): never {
   throw new TypeError(
     `The ${axis}-axis interaction values must map to strictly monotone positions`,
   )
-}
-
-function mappedPosition(
-  scale: ResolvedScale,
-  value: ChartValue,
-  axis: 'x' | 'y',
-) {
-  const position = scale.map(value)
-  if (!Number.isFinite(position)) {
-    throw new TypeError(
-      `The ${axis}-axis interaction value must map to a finite position`,
-    )
-  }
-  return position
 }
 
 function valueKind(value: ChartValue) {

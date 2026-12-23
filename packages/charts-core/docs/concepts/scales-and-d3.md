@@ -442,14 +442,18 @@ plot bounds.
 
 `brushX`, `continuousCursor`, `zoomX`, and free `cursorHost` bindings own
 final-scale inversion for their normal gestures. A custom crop or gesture can
-read the same optional inverse from the resolved scene scale:
+read the same optional inverse from the resolved scene scale. For scene coordinates,
+subtract the axis viewport translation before calling the inverse. With
+no viewport translation, the offset is zero.
 
 ```ts
 const scene = host.getScene()
 const invertX = scene.scales.x.invert
 if (!invertX) throw new Error('This interaction requires an invertible x scale')
 
-const selectedDate = invertX(pointerX)
+const selectedDate = invertX(
+  pointerX - (scene.scales.x.viewport?.translate ?? 0),
+)
 ```
 
 For a normal continuous y axis, the resolved scale already owns its reversed
@@ -459,7 +463,9 @@ pixel range:
 const invertY = scene.scales.y.invert
 if (!invertY) throw new Error('This interaction requires an invertible y scale')
 
-const selectedValue = invertY(pointerY)
+const selectedValue = invertY(
+  pointerY - (scene.scales.y.viewport?.translate ?? 0),
+)
 ```
 
 Apply the application’s precision policy after inversion. For example, round a day-based selection with a D3 time interval or round a currency threshold to the supported increment. Pixels do not imply semantic precision.

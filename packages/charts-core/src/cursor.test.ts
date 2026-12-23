@@ -362,7 +362,7 @@ describe('chart cursor projection', () => {
     expect(sceneAnchored?.y).toBeUndefined()
   })
 
-  it('projects semantic anchors through viewport presentation coordinates', () => {
+  it('projects and inverts cursor values through translated viewports', () => {
     const scene = createChartScene(
       defineChart({
         marks: [lineY(numericRows, { x: 'x', y: 'y', key: 'id' })],
@@ -392,14 +392,26 @@ describe('chart cursor projection', () => {
       source: 'programmatic',
       pinned: false,
     })
-    const x = scene.scales.x!.viewport!.map(4)
-    const y = scene.scales.y!.viewport!.map(6)
-
-    expect(presentation?.x).toMatchObject({ position: x, value: 4 })
+    // (4, 6) lies one third across and one third down the [2, 8] viewport.
+    const x = scene.chart.x + scene.chart.width / 3 + 24
+    const y = scene.chart.y + scene.chart.height / 3 - 16
+    const free = createFreeChartCursorState(
+      scene,
+      { use: cursorHost, mode: 'free', controller: binding.controller },
+      { x, y },
+    )
+    expect(free.value).toEqual({ x: expect.closeTo(4), y: expect.closeTo(6) })
+    expect(presentation?.x).toMatchObject({
+      position: expect.closeTo(x),
+      value: 4,
+    })
     expect(presentation?.x?.normalized).toBeCloseTo(
       (x - scene.chart.x) / scene.chart.width,
     )
-    expect(presentation?.y).toMatchObject({ position: y, value: 6 })
+    expect(presentation?.y).toMatchObject({
+      position: expect.closeTo(y),
+      value: 6,
+    })
     expect(presentation?.y?.normalized).toBeCloseTo(
       (y - scene.chart.y) / scene.chart.height,
     )

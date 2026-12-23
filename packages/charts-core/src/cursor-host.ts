@@ -6,6 +6,7 @@ export {
   resolveChartCursorPresentation,
 } from './cursor'
 export {
+  chartPointFromNavigationOrder,
   resolveChartFocusStrategy,
   resolveChartPointerFocus,
   sameChartPointIdentity,

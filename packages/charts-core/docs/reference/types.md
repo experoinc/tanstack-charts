@@ -385,7 +385,8 @@ See [DOM host](./dom-host.md) and
 | `TooltipBounds`                       | Host-local tooltip placement boundary                                    |
 | `TooltipSize`                         | Measured host-local tooltip dimensions                                   |
 
-Host adapters share `sameChartPointIdentity`, `restoreChartFocusPoint`,
+Host adapters share `chartPointFromNavigationOrder`, `sameChartPointIdentity`,
+`restoreChartFocusPoint`,
 `resolveMarkStateScene`, `orderChartTooltipPoints`,
 `createChartTooltipContent`, `resolveChartTooltipAnchor`,
 `resolveChartTooltipPlacement`, and `formatChartTooltipValue` instead of
@@ -437,7 +438,7 @@ their behavior:
   [Controlled cursors](./focus-and-interaction.md#controlled-cursors).
 - `@tanstack/charts/cursor/host`: `ChartCursorHostExtension`,
   `ChartCursorHostSession`, and the platform-neutral cursor lifecycle,
-  projection, focus, and presentation helpers. See
+  projection, navigation, focus, and presentation helpers. See
   [Controlled cursors](./focus-and-interaction.md#controlled-cursors).
 - `@tanstack/charts/export`: `SerializeChartSvgOptions` and
   `RenderChartImageOptions`. See [SVG

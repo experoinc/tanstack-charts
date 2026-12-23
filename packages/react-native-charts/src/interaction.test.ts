@@ -36,6 +36,28 @@ describe('native focus model', () => {
     )
   })
 
+  it.each(['group-x', 'group-y'] as const)(
+    'navigates from a non-representative series in %s',
+    (focus) => {
+      const alongX = focus === 'group-x'
+      const points = [
+        point('first', 'a', 0, 10, 10, 1, 1),
+        point('middle', 'a', 1, 20, 20, 2, 2),
+        point('other', 'b', 2, alongX ? 20 : 40, alongX ? 40 : 20, 2, 2),
+        point('last', 'a', 3, 60, 60, 3, 3),
+      ]
+      const model = createNativeChartFocusModel(
+        chartScene(points),
+        definition({ focus }),
+      )
+      const [current] = model.resolve(alongX ? 20 : 40, alongX ? 40 : 20)
+      expect(current?.key).toBe('other')
+      expect(adjacentFocusPoint(model, current ?? null, -1)?.key).toBe('first')
+      expect(adjacentFocusPoint(model, current ?? null, 1)?.key).toBe('last')
+      expect(adjacentFocusPoint(model, null, -1)?.key).toBe('last')
+    },
+  )
+
   it('honors a supplied spatial index for nearest focus', () => {
     const points = [point('alpha', 'alpha', 0, 10, 10, 1, 2)]
     let calls = 0

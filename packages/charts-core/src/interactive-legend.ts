@@ -3,7 +3,6 @@ import {
   resolveCategoricalLegendItems,
 } from './legend-layout-internal'
 import { filterMarkSceneByPoint } from './mark-scene-filter-internal'
-import { valueKey } from './scales'
 import type {
   ChartColorLegend,
   ChartColorLegendContext,
@@ -79,8 +78,8 @@ export function interactiveColorLegend<TValue extends ChartKey>(
 ): ChartColorLegend {
   const placement = options.placement ?? 'bottom'
   const minimumItemWidth = Math.max(64, options.itemWidth ?? defaultItemWidth)
-  const selectedKeys = new Set(options.visible.value.map(valueKey))
-  const isVisible = (value: ChartKey) => selectedKeys.has(valueKey(value))
+  const selectedKeys = new Set<ChartKey>(options.visible.value)
+  const isVisible = (value: ChartKey) => selectedKeys.has(value)
 
   return {
     placement,
@@ -149,15 +148,12 @@ export function interactiveColorLegend<TValue extends ChartKey>(
         items,
         emptyLabel: options.emptyLabel ?? 'No series shown',
         toggle(value) {
-          const toggledKey = valueKey(value)
+          const selected = new Set(selectedKeys)
+          if (!selected.delete(value)) selected.add(value)
           const nextVisible = context.colors.domain.filter((candidate) =>
-            valueKey(candidate) === toggledKey
-              ? !selectedKeys.has(toggledKey)
-              : selectedKeys.has(valueKey(candidate)),
+            selected.has(candidate),
           ) as TValue[]
-          const visible = nextVisible.some(
-            (candidate) => valueKey(candidate) === toggledKey,
-          )
+          const visible = nextVisible.includes(value as TValue)
           options.visible.onChange(nextVisible, {
             reason: {
               type: 'toggle',

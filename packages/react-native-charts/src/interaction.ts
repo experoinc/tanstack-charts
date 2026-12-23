@@ -1,4 +1,5 @@
 import {
+  chartPointFromNavigationOrder,
   resolveChartFocusStrategy,
   resolveChartPointerFocus,
   restoreChartFocusPoint,
@@ -30,6 +31,7 @@ export interface NativeChartFocusModel<
   group: (
     point: ChartPoint<TDatum, TXValue, TYValue>,
   ) => readonly ChartPoint<TDatum, TXValue, TYValue>[]
+  strategy: ChartFocusStrategy<TDatum, TXValue, TYValue> | undefined
   navigation: readonly ChartPoint<TDatum, TXValue, TYValue>[]
   restore: (
     point: ChartPoint<TDatum, TXValue, TYValue>,
@@ -73,6 +75,7 @@ export function createNativeChartFocusModel<
     group(point) {
       return strategy?.group(points, { point }) ?? [point]
     },
+    strategy,
     navigation,
     restore(point) {
       return restoreFocusedPoint(points, point)
@@ -89,19 +92,15 @@ export function adjacentFocusPoint<
   current: ChartPoint<TDatum, TXValue, TYValue> | null,
   direction: -1 | 1,
 ) {
-  const currentIndex = current
-    ? model.navigation.findIndex((point) => samePointIdentity(point, current))
-    : -1
-  const nextIndex =
-    currentIndex < 0
-      ? direction > 0
-        ? 0
-        : model.navigation.length - 1
-      : Math.max(
-          0,
-          Math.min(model.navigation.length - 1, currentIndex + direction),
-        )
-  return model.navigation[nextIndex] ?? null
+  const key = direction > 0 ? 'ArrowRight' : current ? 'ArrowLeft' : 'End'
+  return (
+    chartPointFromNavigationOrder(
+      model.navigation,
+      current,
+      key,
+      model.strategy,
+    ) ?? null
+  )
 }
 
 export function samePointIdentity<

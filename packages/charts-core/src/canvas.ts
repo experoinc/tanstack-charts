@@ -1,3 +1,4 @@
+import { svgClientToScene } from './svg-coordinates'
 import { escapeAttribute } from './markup-internal'
 import { mountChartRenderer } from './renderer'
 import { createChartRuntime } from './runtime'
@@ -202,33 +203,30 @@ function createUniversalCanvasChartRenderer(
     >(container: HTMLElement, requestRender: (force?: boolean) => void) {
       const document = container.ownerDocument
       const view = document.defaultView
-      const root = findOrCreateRoot(container)
-      const backgroundCanvas = findOrCreateCanvas(
-        root,
-        'ts-chart-canvas__background',
+      const root = findOrCreateRoot(container, 'ts-chart-canvas')
+      root.style.containerType = 'size'
+      let frame: SVGSVGElement | undefined
+      const canvases = canvasLayers.map((name) =>
+        findOrCreateCanvas(root, 'ts-chart-canvas__' + name),
       )
-      const focusUnderCanvas = findOrCreateCanvas(
-        root,
-        'ts-chart-canvas__focus-under',
-      )
-      const sceneCanvas = findOrCreateCanvas(root, 'ts-chart-canvas__scene')
-      const focusCanvas = findOrCreateCanvas(root, 'ts-chart-canvas__focus')
-      const canvas = findOrCreateCanvas(root, 'ts-chart-canvas__base')
-      canvas.style.display = 'none'
-      root.append(
+      const [
         backgroundCanvas,
         focusUnderCanvas,
         sceneCanvas,
         focusCanvas,
         canvas,
-      )
+      ] = canvases
+      canvas.style.display = 'none'
+      root.append(...canvases)
       const resolver = new CanvasPaintResolver(root)
       const mutationObserver = observeTheme(container, requestRender)
-      const colorScheme = view?.matchMedia?.('(prefers-color-scheme: dark)')
-      const forcedColors = view?.matchMedia?.('(forced-colors: active)')
+      const media = [
+        '(prefers-color-scheme: dark)',
+        '(forced-colors: active)',
+      ].map((query) => view?.matchMedia?.(query))
       const handleEnvironmentChange = () => requestRender(true)
-      colorScheme?.addEventListener?.('change', handleEnvironmentChange)
-      forcedColors?.addEventListener?.('change', handleEnvironmentChange)
+      for (const query of media)
+        query?.addEventListener?.('change', handleEnvironmentChange)
       view?.addEventListener('resize', handleEnvironmentChange)
 
       let scene: ChartScene<TDatum, TXValue, TYValue> | undefined
@@ -250,7 +248,6 @@ function createUniversalCanvasChartRenderer(
           sceneCanvas,
           captureBase ? canvas : undefined,
           nextScene,
-          pixelRatio,
           animation,
           resolver,
           root,
@@ -277,7 +274,12 @@ function createUniversalCanvasChartRenderer(
           cancelAnimation()
           backgroundAnimationActive = false
           cancelAnimation = () => {}
-          configureRoot(root, options)
+          configureRoot(root, nextScene, options, 'ts-chart-canvas')
+          root.style.setProperty(
+            '--ts-chart-ratio',
+            String(nextScene.width / nextScene.height),
+          )
+          if (frame) setFrameSize(frame, nextScene)
           resolver.refresh()
           const nextPixelRatio = resolvePixelRatio(
             rendererOptions.pixelRatio,
@@ -290,46 +292,32 @@ function createUniversalCanvasChartRenderer(
             scene.height === nextScene.height &&
             pixelRatio === nextPixelRatio
           pixelRatio = nextPixelRatio
-          sizeCanvas(backgroundCanvas, nextScene, pixelRatio)
-          sizeCanvas(canvas, nextScene, pixelRatio)
-          sizeCanvas(sceneCanvas, nextScene, pixelRatio)
-          sizeCanvas(focusUnderCanvas, nextScene, pixelRatio)
-          sizeCanvas(focusCanvas, nextScene, pixelRatio)
-          root.dataset.tsChartWidth = String(nextScene.width)
-          root.dataset.tsChartHeight = String(nextScene.height)
+          const width = Math.max(1, Math.ceil(nextScene.width * pixelRatio))
+          const height = Math.max(1, Math.ceil(nextScene.height * pixelRatio))
+          for (const layer of canvases) {
+            if (layer.width !== width) layer.width = width
+            if (layer.height !== height) layer.height = height
+          }
           root.dataset.tsChartPixelRatio = String(pixelRatio)
-          clearCanvas(focusUnderCanvas, nextScene, pixelRatio)
-          clearCanvas(focusCanvas, nextScene, pixelRatio)
+          clearCanvas(focusUnderCanvas, nextScene)
+          clearCanvas(focusCanvas, nextScene)
 
           if (canAnimate) {
             startCoordinatedAnimation(nextScene, options.animation!, true)
           } else {
-            paintBackgroundCanvas(
-              backgroundCanvas,
-              nextScene,
-              pixelRatio,
-              resolver,
-            )
-            paintCanvas(sceneCanvas, nextScene, pixelRatio, resolver, root)
-            composeBaseCanvas(
-              canvas,
-              backgroundCanvas,
-              sceneCanvas,
-              nextScene,
-              pixelRatio,
-            )
+            paintBackgroundCanvas(backgroundCanvas, nextScene, resolver)
+            paintCanvas(sceneCanvas, nextScene, resolver, root)
+            composeBaseCanvas(canvas, backgroundCanvas, sceneCanvas, nextScene)
           }
           scene = nextScene
           stateTransition = undefined
           markStatePainted = false
         },
         clientToScene(currentScene, clientX, clientY) {
-          const bounds = root.getBoundingClientRect()
-          if (!bounds.width || !bounds.height) return null
-          return {
-            x: ((clientX - bounds.left) / bounds.width) * currentScene.width,
-            y: ((clientY - bounds.top) / bounds.height) * currentScene.height,
+          if (!frame && view?.SVGSVGElement?.prototype.getScreenCTM) {
+            frame = createCoordinateFrame(root, currentScene)
           }
+          return svgClientToScene(frame ?? root, currentScene, clientX, clientY)
         },
         supportsStateFocus: true,
         paintFocus(focus, pointer, cursor, options) {
@@ -357,7 +345,6 @@ function createUniversalCanvasChartRenderer(
                 cancelAnimation = animateScene(
                   sceneCanvas,
                   state.scene,
-                  pixelRatio,
                   transition,
                   resolver,
                   root,
@@ -365,14 +352,9 @@ function createUniversalCanvasChartRenderer(
               }
             } else {
               if (interruptedBackground) {
-                paintBackgroundCanvas(
-                  backgroundCanvas,
-                  state.scene,
-                  pixelRatio,
-                  resolver,
-                )
+                paintBackgroundCanvas(backgroundCanvas, state.scene, resolver)
               }
-              paintCanvas(sceneCanvas, state.scene, pixelRatio, resolver, root)
+              paintCanvas(sceneCanvas, state.scene, resolver, root)
               cancelAnimation = () => {}
             }
           }
@@ -387,21 +369,19 @@ function createUniversalCanvasChartRenderer(
             pointer,
             cursor,
           )
-          paintFocusCanvas(
+          paintCanvas(
             focusUnderCanvas,
             resolved.scene,
-            presentation.under,
-            pixelRatio,
             resolver,
             root,
+            presentation.under,
           )
-          paintFocusCanvas(
+          paintCanvas(
             focusCanvas,
             resolved.scene,
-            presentation.over,
-            pixelRatio,
             resolver,
             root,
+            presentation.over,
           )
           return resolved.scene
         },
@@ -410,9 +390,10 @@ function createUniversalCanvasChartRenderer(
           destroyed = true
           cancelAnimation()
           mutationObserver?.disconnect()
-          colorScheme?.removeEventListener?.('change', handleEnvironmentChange)
-          forcedColors?.removeEventListener?.('change', handleEnvironmentChange)
+          for (const query of media)
+            query?.removeEventListener?.('change', handleEnvironmentChange)
           view?.removeEventListener('resize', handleEnvironmentChange)
+          frame?.remove()
           resolver.destroy()
         },
       }
@@ -444,21 +425,20 @@ export function createLayeredChartRenderer(
     capabilities: defaultRenderer.capabilities,
     prerender(scene, options) {
       const layers = chartRenderLayers(scene, defaultRenderer)
-      const className = options.className
-        ? `ts-chart ts-chart-layers ${options.className}`
-        : 'ts-chart ts-chart-layers'
-      const description = options.ariaDescription
-        ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
-        : ''
-      return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${integer(scene.width)}" data-ts-chart-height="${integer(scene.height)}" style="display:block;position:relative;width:100%;height:100%;overflow:visible">${layers
-        .map(
-          (layer, index) =>
-            `<div class="ts-chart-layer" data-ts-chart-layer="${index}" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">${layer.renderer.prerender(layerScene(scene, layer, index), layerOptions(options, index))}</div>`,
-        )
-        .join('')}</div>`
+      return renderRoot(
+        scene,
+        options,
+        'ts-chart-layers',
+        layers
+          .map(
+            (layer, index) =>
+              `<div class="ts-chart-layer" data-ts-chart-layer="${index}" aria-hidden="true" style="${layerStyle}">${layer.renderer.prerender(layerScene(scene, layer, index), layerOptions(options, index))}</div>`,
+          )
+          .join(''),
+      )
     },
     mount(container, requestRender) {
-      const root = findOrCreateLayerRoot(container)
+      const root = findOrCreateRoot(container, 'ts-chart-layers')
       const presentationListeners = new Set<
         (points: readonly ChartPoint<any, any, any>[]) => void
       >()
@@ -495,7 +475,7 @@ export function createLayeredChartRenderer(
         },
         render(nextScene, options) {
           if (destroyed) return
-          configureLayerRoot(root, nextScene, options)
+          configureRoot(root, nextScene, options, 'ts-chart-layers')
           const nextLayers = chartRenderLayers(nextScene, defaultRenderer)
           const reusedLayers = sameLayerRenderers(mounted, nextLayers)
           if (!reusedLayers) {
@@ -522,12 +502,11 @@ export function createLayeredChartRenderer(
           scene = nextScene
         },
         clientToScene(currentScene, clientX, clientY) {
-          const bounds = root.getBoundingClientRect()
-          if (!bounds.width || !bounds.height) return null
-          return {
-            x: ((clientX - bounds.left) / bounds.width) * currentScene.width,
-            y: ((clientY - bounds.top) / bounds.height) * currentScene.height,
-          }
+          const layer = defaultSurface()
+          return root.ownerDocument.defaultView?.SVGSVGElement?.prototype
+            .getScreenCTM && layer?.clientToScene
+            ? layer.clientToScene(currentScene, clientX, clientY)
+            : svgClientToScene(root, currentScene, clientX, clientY)
         },
         getPresentationPoints() {
           return defaultSurface()?.getPresentationPoints?.()
@@ -714,25 +693,16 @@ function layerOptions(
   }
 }
 
-function findOrCreateLayerRoot(container: HTMLElement): HTMLDivElement {
-  const existing = container.querySelector<HTMLDivElement>(
-    ':scope > .ts-chart-layers',
-  )
-  if (existing) return existing
-  const root = container.ownerDocument.createElement('div')
-  container.replaceChildren(root)
-  return root
-}
+const rootStyle =
+  'display:block;position:relative;width:100%;height:100%;overflow:visible'
 
-function configureLayerRoot(
+function configureRoot(
   root: HTMLDivElement,
   scene: ChartScene,
   options: ChartSurfaceRenderOptions,
+  kind: string,
 ) {
-  const className = options.className
-    ? `ts-chart ts-chart-layers ${options.className}`
-    : 'ts-chart ts-chart-layers'
-  if (root.className !== className) root.className = className
+  setAttributeIfChanged(root, 'class', rootClass(kind, options))
   setAttributeIfChanged(root, 'role', 'img')
   setAttributeIfChanged(root, 'aria-roledescription', 'chart')
   setAttributeIfChanged(root, 'aria-label', options.ariaLabel)
@@ -741,17 +711,9 @@ function configureLayerRoot(
   } else if (root.hasAttribute('aria-description')) {
     root.removeAttribute('aria-description')
   }
-  const tabIndex = options.tabIndex ?? 0
-  if (root.tabIndex !== tabIndex) root.tabIndex = tabIndex
-  const width = String(scene.width)
-  const height = String(scene.height)
-  if (root.dataset.tsChartWidth !== width) root.dataset.tsChartWidth = width
-  if (root.dataset.tsChartHeight !== height) root.dataset.tsChartHeight = height
-  if (root.style.display !== 'block') root.style.display = 'block'
-  if (root.style.position !== 'relative') root.style.position = 'relative'
-  if (root.style.width !== '100%') root.style.width = '100%'
-  if (root.style.height !== '100%') root.style.height = '100%'
-  if (root.style.overflow !== 'visible') root.style.overflow = 'visible'
+  setAttributeIfChanged(root, 'tabindex', String(options.tabIndex ?? 0))
+  setAttributeIfChanged(root, 'data-ts-chart-width', String(scene.width))
+  setAttributeIfChanged(root, 'data-ts-chart-height', String(scene.height))
 }
 
 function setAttributeIfChanged(element: Element, name: string, value: string) {
@@ -796,13 +758,7 @@ function createLayerContainer(root: HTMLDivElement, index: number) {
   container.className = 'ts-chart-layer'
   container.dataset.tsChartLayer = String(index)
   container.setAttribute('aria-hidden', 'true')
-  Object.assign(container.style, {
-    position: 'absolute',
-    inset: '0',
-    width: '100%',
-    height: '100%',
-    pointerEvents: 'none',
-  })
+  container.style.cssText = layerStyle
   root.append(container)
   return container
 }
@@ -848,71 +804,90 @@ function renderCanvasShell(
   scene: ChartScene,
   options: ChartSurfaceRenderOptions,
 ): string {
-  const className = options.className
-    ? `ts-chart ts-chart-canvas ${options.className}`
-    : 'ts-chart ts-chart-canvas'
+  const layers = canvasLayers
+    .map(
+      (name) =>
+        `<canvas class="ts-chart-canvas__${name}" width="${integer(scene.width)}" height="${integer(scene.height)}" aria-hidden="true" style="${name === 'base' ? 'display:none' : canvasStyle}"></canvas>`,
+    )
+    .join('')
+  return renderRoot(
+    scene,
+    options,
+    'ts-chart-canvas',
+    layers,
+    ' data-ts-chart-pixel-ratio="1"',
+  )
+}
+
+function rootClass(kind: string, options: ChartSurfaceRenderOptions) {
+  return 'ts-chart ' + kind + (options.className ? ' ' + options.className : '')
+}
+
+function renderRoot(
+  scene: ChartScene,
+  options: ChartSurfaceRenderOptions,
+  kind: string,
+  children: string,
+  attributes = '',
+) {
   const description = options.ariaDescription
     ? ` aria-description="${escapeAttribute(options.ariaDescription)}"`
     : ''
-  const width = integer(scene.width)
-  const height = integer(scene.height)
-  return `<div class="${escapeAttribute(className)}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${width}" data-ts-chart-height="${height}" data-ts-chart-pixel-ratio="1" style="display:block;position:relative;width:100%;height:100%;overflow:visible"><canvas class="ts-chart-canvas__background" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus-under" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__scene" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__focus" width="${width}" height="${height}" aria-hidden="true" style="display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></canvas><canvas class="ts-chart-canvas__base" width="${width}" height="${height}" aria-hidden="true" style="display:none"></canvas></div>`
+  return `<div class="${escapeAttribute(rootClass(kind, options))}" role="img" aria-roledescription="chart" aria-label="${escapeAttribute(options.ariaLabel)}"${description} tabindex="${integer(options.tabIndex ?? 0)}" data-ts-chart-width="${integer(scene.width)}" data-ts-chart-height="${integer(scene.height)}"${attributes} style="${rootStyle}">${children}</div>`
 }
 
-function findOrCreateRoot(container: HTMLElement): HTMLDivElement {
+const canvasLayers = ['background', 'focus-under', 'scene', 'focus', 'base']
+const overlayStyle = 'position:absolute;inset:0;pointer-events:none'
+const layerStyle = overlayStyle + ';width:100%;height:100%'
+// Fit the scene, not the rounded bitmap. A single extra raster row can
+// shift both ends of a short, wide chart by many CSS pixels.
+const canvasStyle =
+  overlayStyle +
+  ';display:block;margin:auto;width:min(100%,100cqh * var(--ts-chart-ratio));aspect-ratio:var(--ts-chart-ratio)'
+
+function findOrCreateRoot(
+  container: HTMLElement,
+  className: string,
+): HTMLDivElement {
   const existing = container.querySelector<HTMLDivElement>(
-    ':scope > .ts-chart-canvas',
+    ':scope > .' + className,
   )
   if (existing) return existing
   const root = container.ownerDocument.createElement('div')
+  root.style.cssText = rootStyle
   container.replaceChildren(root)
   return root
+}
+
+// A bounding rect loses rotation and reflection. An empty SVG gives Canvas
+// the same browser-computed transform as a visible SVG layer.
+function createCoordinateFrame(root: HTMLElement, scene: ChartScene) {
+  const frame = root.ownerDocument.createElementNS(
+    'http://www.w3.org/2000/svg',
+    'svg',
+  )
+  frame.setAttribute('aria-hidden', 'true')
+  frame.style.cssText = layerStyle + ';visibility:hidden'
+  setFrameSize(frame, scene)
+  root.append(frame)
+  return frame
+}
+
+function setFrameSize(frame: SVGSVGElement, scene: ChartScene) {
+  frame.setAttribute('viewBox', `0 0 ${scene.width} ${scene.height}`)
 }
 
 function findOrCreateCanvas(
   root: HTMLDivElement,
   className: string,
 ): HTMLCanvasElement {
-  const existing = root.querySelector<HTMLCanvasElement>(`.${className}`)
-  if (existing) return existing
-  const canvas = root.ownerDocument.createElement('canvas')
+  const canvas =
+    root.querySelector<HTMLCanvasElement>(`.${className}`) ??
+    root.ownerDocument.createElement('canvas')
   canvas.className = className
   canvas.setAttribute('aria-hidden', 'true')
-  Object.assign(canvas.style, {
-    display: 'block',
-    position: 'absolute',
-    inset: '0',
-    width: '100%',
-    height: '100%',
-    pointerEvents: 'none',
-  })
-  root.append(canvas)
+  canvas.style.cssText = canvasStyle
   return canvas
-}
-
-function configureRoot(
-  root: HTMLDivElement,
-  options: ChartSurfaceRenderOptions,
-): void {
-  root.className = options.className
-    ? `ts-chart ts-chart-canvas ${options.className}`
-    : 'ts-chart ts-chart-canvas'
-  root.setAttribute('role', 'img')
-  root.setAttribute('aria-roledescription', 'chart')
-  root.setAttribute('aria-label', options.ariaLabel)
-  if (options.ariaDescription) {
-    root.setAttribute('aria-description', options.ariaDescription)
-  } else {
-    root.removeAttribute('aria-description')
-  }
-  root.tabIndex = options.tabIndex ?? 0
-  Object.assign(root.style, {
-    display: 'block',
-    position: 'relative',
-    width: '100%',
-    height: '100%',
-    overflow: 'visible',
-  })
 }
 
 function resolvePixelRatio(
@@ -923,49 +898,42 @@ function resolvePixelRatio(
   return Number.isFinite(value) && value > 0 ? value : 1
 }
 
-function sizeCanvas(
-  canvas: HTMLCanvasElement,
-  scene: ChartScene,
-  pixelRatio: number,
-): void {
-  const width = Math.max(1, Math.ceil(scene.width * pixelRatio))
-  const height = Math.max(1, Math.ceil(scene.height * pixelRatio))
-  if (canvas.width !== width) canvas.width = width
-  if (canvas.height !== height) canvas.height = height
-}
-
-function clearCanvas(
-  canvas: HTMLCanvasElement,
-  scene: ChartScene,
-  pixelRatio: number,
-): void {
+function clearCanvas(canvas: HTMLCanvasElement, scene: ChartScene) {
   const context = requiredContext(canvas)
-  resetContext(context, pixelRatio)
+  context.setTransform(
+    canvas.width / scene.width,
+    0,
+    0,
+    canvas.height / scene.height,
+    0,
+    0,
+  )
+  context.globalAlpha = 1
+  context.setLineDash([])
   context.clearRect(0, 0, scene.width, scene.height)
+  return context
 }
 
 function paintCanvas(
   canvas: HTMLCanvasElement,
   scene: ChartScene,
-  pixelRatio: number,
   resolver: CanvasPaintResolver,
   root: HTMLDivElement,
+  nodes: readonly SceneNode[] = scene.nodes,
 ): void {
-  const context = requiredContext(canvas)
-  resetContext(context, pixelRatio)
-  context.clearRect(0, 0, scene.width, scene.height)
-  paintScene(context, scene, resolver, root)
+  const context = clearCanvas(canvas, scene)
+  if (!nodes.length) return
+  const Path = root.ownerDocument.defaultView?.Path2D
+  const font = readFont(root)
+  paintNodes({ context, resolver, scene, Path, font }, nodes, defaultPaint)
 }
 
 function paintBackgroundCanvas(
   canvas: HTMLCanvasElement,
   scene: ChartScene,
-  pixelRatio: number,
   resolver: CanvasPaintResolver,
 ): void {
-  const context = requiredContext(canvas)
-  resetContext(context, pixelRatio)
-  context.clearRect(0, 0, scene.width, scene.height)
+  const context = clearCanvas(canvas, scene)
   paintSceneBackground(context, scene, resolver)
 }
 
@@ -974,11 +942,8 @@ function composeBaseCanvas(
   backgroundCanvas: HTMLCanvasElement,
   sceneCanvas: HTMLCanvasElement,
   scene: ChartScene,
-  pixelRatio: number,
 ): void {
-  const context = requiredContext(canvas)
-  resetContext(context, pixelRatio)
-  context.clearRect(0, 0, scene.width, scene.height)
+  const context = clearCanvas(canvas, scene)
   context.drawImage(backgroundCanvas, 0, 0, scene.width, scene.height)
   context.drawImage(sceneCanvas, 0, 0, scene.width, scene.height)
 }
@@ -995,19 +960,9 @@ function paintSceneBackground(
   context.fillRect(0, 0, scene.width, scene.height)
 }
 
-function resetContext(
-  context: CanvasRenderingContext2D,
-  pixelRatio: number,
-): void {
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-  context.globalAlpha = 1
-  context.setLineDash([])
-}
-
 function animateScene(
   canvas: HTMLCanvasElement,
   scene: ChartScene,
-  pixelRatio: number,
   animation: ChartAnimationOptions,
   resolver: CanvasPaintResolver,
   root: HTMLDivElement,
@@ -1016,13 +971,13 @@ function animateScene(
   const view = document.defaultView
   const duration = Math.max(0, animation.duration ?? 250)
   if (!view?.requestAnimationFrame || duration === 0) {
-    paintCanvas(canvas, scene, pixelRatio, resolver, root)
+    paintCanvas(canvas, scene, resolver, root)
     return () => {}
   }
 
   const previous = copyCanvas(canvas)
   const target = sizedCanvas(document, canvas)
-  paintCanvas(target, scene, pixelRatio, resolver, root)
+  paintCanvas(target, scene, resolver, root)
   return crossfadeCanvasLayers(
     view,
     [{ canvas, previous, target }],
@@ -1036,7 +991,6 @@ function animateSceneUpdate(
   sceneCanvas: HTMLCanvasElement,
   baseCanvas: HTMLCanvasElement | undefined,
   scene: ChartScene,
-  pixelRatio: number,
   animation: ChartAnimationOptions,
   resolver: CanvasPaintResolver,
   root: HTMLDivElement,
@@ -1046,16 +1000,10 @@ function animateSceneUpdate(
   const view = document.defaultView
   const duration = Math.max(0, animation.duration ?? 250)
   if (!view?.requestAnimationFrame || duration === 0) {
-    paintBackgroundCanvas(backgroundCanvas, scene, pixelRatio, resolver)
-    paintCanvas(sceneCanvas, scene, pixelRatio, resolver, root)
+    paintBackgroundCanvas(backgroundCanvas, scene, resolver)
+    paintCanvas(sceneCanvas, scene, resolver, root)
     if (baseCanvas) {
-      composeBaseCanvas(
-        baseCanvas,
-        backgroundCanvas,
-        sceneCanvas,
-        scene,
-        pixelRatio,
-      )
+      composeBaseCanvas(baseCanvas, backgroundCanvas, sceneCanvas, scene)
     }
     onComplete?.()
     return () => {}
@@ -1063,18 +1011,12 @@ function animateSceneUpdate(
 
   const previousBackground = copyCanvas(backgroundCanvas)
   const targetBackground = sizedCanvas(document, backgroundCanvas)
-  paintBackgroundCanvas(targetBackground, scene, pixelRatio, resolver)
+  paintBackgroundCanvas(targetBackground, scene, resolver)
   const previousScene = copyCanvas(sceneCanvas)
   const targetScene = sizedCanvas(document, sceneCanvas)
-  paintCanvas(targetScene, scene, pixelRatio, resolver, root)
+  paintCanvas(targetScene, scene, resolver, root)
   if (baseCanvas) {
-    composeBaseCanvas(
-      baseCanvas,
-      targetBackground,
-      targetScene,
-      scene,
-      pixelRatio,
-    )
+    composeBaseCanvas(baseCanvas, targetBackground, targetScene, scene)
   }
 
   return crossfadeCanvasLayers(
@@ -1175,35 +1117,6 @@ function resolveEasing(
     default:
       return (progress) => progress
   }
-}
-
-function paintScene(
-  context: CanvasRenderingContext2D,
-  scene: ChartScene,
-  resolver: CanvasPaintResolver,
-  root: HTMLDivElement,
-): void {
-  const Path = root.ownerDocument.defaultView?.Path2D
-  const font = readFont(root)
-  const painter: ScenePainter = { context, resolver, scene, Path, font }
-  paintNodes(painter, scene.nodes, defaultPaint)
-}
-
-function paintFocusCanvas(
-  canvas: HTMLCanvasElement,
-  scene: ChartScene,
-  nodes: readonly SceneNode[],
-  pixelRatio: number,
-  resolver: CanvasPaintResolver,
-  root: HTMLDivElement,
-) {
-  const context = requiredContext(canvas)
-  resetContext(context, pixelRatio)
-  context.clearRect(0, 0, scene.width, scene.height)
-  if (!nodes.length) return
-  const Path = root.ownerDocument.defaultView?.Path2D
-  const font = readFont(root)
-  paintNodes({ context, resolver, scene, Path, font }, nodes, defaultPaint)
 }
 
 function paintNodes(
