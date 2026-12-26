@@ -43,12 +43,10 @@ gate, and these uncached browser matrices in parallel:
 - four chart-library comparison shards;
 - four stress-workload shards.
 
-Conformance runs as regression monitoring outside normal validation. One
-deterministically rotated standard shard runs nightly, all eight standard
-shards run weekly, and a manual run can select all shards or reproduce one
-exact shard. Add the `full-conformance` label to a risky pull request to run
-the complete standard matrix against that pull request; later commits rerun
-it while the label remains.
+The conformance workflow runs all eight shards weekly for first-party
+checks and monthly for comparisons. Use the `browser-correctness` or
+`full-conformance` PR label, respectively, to run either suite on a branch.
+Manual runs can select one shard or individual catalog cases.
 
 Browser measurements are not cached because their results depend on the browser
 environment.
@@ -60,6 +58,27 @@ pnpm conformance:quick -- --shard=1/8
 pnpm benchmark -- --profile=ci --chart=line
 pnpm benchmark:stress:quick -- --workload=raw-line
 ```
+
+### Coordinate regressions
+
+Run `pnpm test:coordinates` after installing Chromium. The conformance
+workflow runs this once on shard 1, except for targeted catalog runs.
+For WebKit, run `pnpm exec playwright install webkit` and then
+`pnpm test:coordinates --webkit`.
+
+The [case matrix](scripts/benchmark/coordinates/cases.mjs) pairs known
+scene positions and expected data with independently calculated client
+coordinates. The browser checks painted pixels, real pointer input, direct
+hit tests and visible focus across SVG, Canvas and mixed layers.
+
+The default command runs the full matrix. To isolate a scene, pass its name
+with `--case`. For example, `pnpm test:coordinates --case=resizeScene` keeps
+the pointer stationary. In the scaled layout, client (184, 104) maps to
+(80, 40) before resize and (40, 20) afterward. A stays focused.
+
+In `pnpm test:coordinates --case=nearestX`, the pointer at client (264, 240)
+maps to scene (120, 108). It misses both dots. B should win because it is
+12 pixels away, while A is 68 pixels away.
 
 ## Runnable documentation
 

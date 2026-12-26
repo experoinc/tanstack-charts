@@ -802,6 +802,9 @@ Each entry records:
 - Verification: focused strategy tests cover singleton X/Y selection,
   secondary-axis tie-breaking, keyboard navigation, and grouped-mode
   preservation. Stats uses the singleton modes for stacked and bar charts.
+- Open case in `pnpm test:coordinates --case=nearestX` — two dots in the same
+  series share x = 120. At scene (120, 108), all three renderers select A at
+  y = 40 even though B at y = 120 is closer. Neither dot contains the pointer.
 
 ### F-021 — Native tooltips only accept plain text
 
@@ -6006,6 +6009,9 @@ Each entry records:
   viewport and proves the hovered cell retains its expected tooltip. The SVG
   surface, renderer, and workspace tests pass; the reviewed shared-path cost is
   recorded in the updated universal bundle baseline.
+- Canvas follow-up in `pnpm test:coordinates --case=grid` — a quarter-turn
+  rotation places A at client (184, 164). SVG resolves it to scene (70, 80).
+  Canvas and mixed layers return no hit at that position.
 
 ### F-193 — Fixed catalog height hid compact responsive examples
 
