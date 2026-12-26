@@ -802,9 +802,22 @@ Each entry records:
 - Verification: focused strategy tests cover singleton X/Y selection,
   secondary-axis tie-breaking, keyboard navigation, and grouped-mode
   preservation. Stats uses the singleton modes for stacked and bar charts.
-- Open case in `pnpm test:coordinates --case=nearestX` — two dots in the same
-  series share x = 120. At scene (120, 108), all three renderers select A at
-  y = 40 even though B at y = 120 is closer. Neither dot contains the pointer.
+- In `pnpm test:coordinates --case=nearestX`, two dots in the default group
+  at (120, 40) and (120, 120) shared an x coordinate. At (120, 108),
+  SVG and Canvas both picked the first dot because grouping discarded the second before comparing y distances.
+  Axis focus now compares secondary distances within each group as well as
+  across groups. Host tests verify the second dot wins, and strategy tests
+  cover both axes and grouped focus.
+- Moving the pointer could change a secondary series without changing
+  the primary point. The host now compares the
+  full group before notifying listeners. Host tests also verify that
+  controlled focus preserves the other series.
+- During repaint, pinning and focus cursor updates, reconstructing a group
+  from its primary could switch the second series from B back to A. The
+  host keeps the full resolution and revalidates the group against current
+  points. Browser tests compare tooltip and callback after each transition.
+  When the pointer selects a different series from the keyboard navigation
+  representative, the next arrow key now advances from the selected group.
 
 ### F-021 — Native tooltips only accept plain text
 
@@ -6009,9 +6022,15 @@ Each entry records:
   viewport and proves the hovered cell retains its expected tooltip. The SVG
   surface, renderer, and workspace tests pass; the reviewed shared-path cost is
   recorded in the updated universal bundle baseline.
-- Canvas follow-up in `pnpm test:coordinates --case=grid` — a quarter-turn
-  rotation places A at client (184, 164). SVG resolves it to scene (70, 80).
-  Canvas and mixed layers return no hit at that position.
+- In `pnpm test:coordinates --case=grid`, a rotated Canvas painted a mark
+  away from the position used for hit testing. Canvas now fits the scene
+  to its viewport and shares the SVG screen-matrix conversion. A stationary
+  pointer is remapped after resize. The Playwright coordinate suite checks
+  painted pixels, hit testing and focus on SVG, Canvas and mixed layers.
+  At 1000 × 30.1 CSS pixels, rounding the backing bitmap to 31 rows moved a
+  dot from x = 10 to x = 24.5. Canvas now fits the scene aspect ratio and
+  scales each bitmap axis separately. The suite checks both endpoints at
+  device pixel ratios of 1 and 1.5, including misses between the dots.
 
 ### F-193 — Fixed catalog height hid compact responsive examples
 
@@ -7732,6 +7751,11 @@ Each entry records:
   controller returns `null` when it is absent. Passing a pointer resolution to
   `setControlledFocus()` infers pointer source unless explicitly overridden,
   while a raw point defaults to programmatic source.
+- Reusing client coordinates after scrolling the page and updating
+  a chart changed the controlled group. Controlled
+  positions now scale with the scene. Only native hover remaps from client
+  coordinates. Host tests cover both paths. Compile-time tests keep coordinate
+  spaces distinct internally and verify that public numeric calls still work.
 - Follow-up evidence: the host rebuilt a configured spatial index from the
   transition-start presentation points immediately after a data update. Motion
   correctly bypassed that index while presentation points were active, but

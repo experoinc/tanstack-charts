@@ -393,13 +393,15 @@ controller is available as `host.interaction` and in every `onRender` context.
 ## Invert resolved scales
 
 First-party behaviors use the final resolved scale. A custom gesture can read
-the same optional inverse from the scene:
+the same optional inverse from the scene. For scene coordinates,
+subtract the axis viewport translation before calling the inverse. With
+no viewport translation, the offset is zero.
 
 ```ts
 const invertX = scene.scales.x.invert
 if (!invertX) throw new Error('This interaction requires an invertible x scale')
 
-const date = invertX(pointerX)
+const date = invertX(pointerX - (scene.scales.x.viewport?.translate ?? 0))
 ```
 
 The resolved y scale already owns its reversed pixel range:
@@ -408,7 +410,7 @@ The resolved y scale already owns its reversed pixel range:
 const invertY = scene.scales.y.invert
 if (!invertY) throw new Error('This interaction requires an invertible y scale')
 
-const value = invertY(pointerY)
+const value = invertY(pointerY - (scene.scales.y.viewport?.translate ?? 0))
 ```
 
 Apply UTC month snapping, numeric rounding, minimum ranges, and domain clamps

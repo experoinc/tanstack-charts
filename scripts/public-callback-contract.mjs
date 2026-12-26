@@ -92,7 +92,10 @@ const callbackInventory = {
       '@tanstack/charts:src/focus-disabled.ts:UniversalChartFocusStrategy',
       'group navigation resolve',
     ],
-    ['@tanstack/charts:src/focus.ts:axisFocus', 'group navigation resolve'],
+    [
+      '@tanstack/charts:src/focus.ts:UniversalChartFocusStrategy',
+      'group navigation resolve',
+    ],
     [
       '@tanstack/charts:src/polar-focus-internal.ts:focusGroupAngle',
       'group navigation resolve',

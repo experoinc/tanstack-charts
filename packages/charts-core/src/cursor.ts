@@ -1,5 +1,7 @@
 import { type ChartCursorHostExtension } from './cursor-host-contract'
 import { valueKey } from './scales'
+import { scalePosition } from './interaction'
+import type { ScenePx } from './coordinates-internal'
 export {
   chartPointFromNavigationOrder,
   chartPointFromSceneOrder,
@@ -359,7 +361,7 @@ function invertFreeCursorAxis<
 >(
   scene: ChartScene<TDatum, TXValue, TYValue>,
   axis: TAxis,
-  position: number,
+  position: ScenePx,
 ): TAxis extends 'x' ? TXValue : TYValue {
   const scale = scene.scales[axis]
   if (!scale || scale.type === 'none') {
@@ -372,7 +374,7 @@ function invertFreeCursorAxis<
       `A free chart cursor requires an invertible ${axis} scale or an explicit ${axis}.valueAt callback`,
     )
   }
-  const value = scale.invert(position)
+  const value = scale.invert(scalePosition(scale, position))
   if (
     (typeof value === 'number' && !Number.isFinite(value)) ||
     (value instanceof Date && !Number.isFinite(value.getTime()))

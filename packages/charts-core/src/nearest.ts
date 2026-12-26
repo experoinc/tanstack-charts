@@ -283,7 +283,9 @@ function containsTarget(target: SceneInteractionTarget, x: number, y: number) {
   switch (node.kind) {
     case 'rect':
       return node.cornerRadii === undefined
-        ? containsRoundedRect(node, localX, localY)
+        ? node.radius
+          ? squaredDistanceToRoundedRect(node, localX, localY) === 0
+          : containsBounds(normalizeRect(node), localX, localY)
         : containsRectCornerRadii(
             node.x,
             node.y,
@@ -304,21 +306,9 @@ function containsTarget(target: SceneInteractionTarget, x: number, y: number) {
         ? containsPolygon(node.points, localX, localY)
         : containsPolygons(node.polygons, localX, localY)
     case 'polyline':
-      return (
-        squaredDistanceToPolyline(node.points, localX, localY, false) <=
-        strokeRadius(node) ** 2
-      )
     case 'rule':
       return (
-        squaredDistanceToSegment(
-          node.x1,
-          node.y1,
-          node.x2,
-          node.y2,
-          localX,
-          localY,
-        ) <=
-        strokeRadius(node) ** 2
+        squaredDistanceToLine(node, localX, localY) <= strokeRadius(node) ** 2
       )
   }
 }
@@ -365,21 +355,9 @@ function distanceToTarget(
           ? squaredDistanceToPolyline(node.points, localX, localY, true)
           : squaredDistanceToPolygons(node.polygons, localX, localY)
       break
-    case 'polyline': {
-      const raw = squaredDistanceToPolyline(node.points, localX, localY, false)
-      const amount = Math.max(0, Math.sqrt(raw) - strokeRadius(node))
-      distance = amount * amount
-      break
-    }
+    case 'polyline':
     case 'rule': {
-      const raw = squaredDistanceToSegment(
-        node.x1,
-        node.y1,
-        node.x2,
-        node.y2,
-        localX,
-        localY,
-      )
+      const raw = squaredDistanceToLine(node, localX, localY)
       const amount = Math.max(0, Math.sqrt(raw) - strokeRadius(node))
       distance = amount * amount
       break
@@ -388,6 +366,16 @@ function distanceToTarget(
   return target.clip
     ? Math.max(distance, squaredDistanceToBounds(target.clip, x, y))
     : distance
+}
+
+function squaredDistanceToLine(
+  node: Extract<SceneNode, { kind: 'rule' | 'polyline' }>,
+  x: number,
+  y: number,
+) {
+  return node.kind === 'polyline'
+    ? squaredDistanceToPolyline(node.points, x, y, false)
+    : squaredDistanceToSegment(node.x1, node.y1, node.x2, node.y2, x, y)
 }
 
 function boundsForNode(node: GeometricSceneNode): ChartBounds | null {
@@ -422,35 +410,6 @@ function boundsForNode(node: GeometricSceneNode): ChartBounds | null {
         strokeRadius(node),
       )
   }
-}
-
-function containsRoundedRect(
-  node: Extract<SceneNode, { kind: 'rect' }>,
-  x: number,
-  y: number,
-) {
-  const bounds = normalizeRect(node)
-  if (!containsBounds(bounds, x, y)) return false
-  const radius = Math.max(
-    0,
-    Math.min(node.radius ?? 0, bounds.width / 2, bounds.height / 2),
-  )
-  if (
-    radius === 0 ||
-    (x >= bounds.x + radius && x <= bounds.x + bounds.width - radius) ||
-    (y >= bounds.y + radius && y <= bounds.y + bounds.height - radius)
-  ) {
-    return true
-  }
-  const cornerX =
-    x < bounds.x + radius ? bounds.x + radius : bounds.x + bounds.width - radius
-  const cornerY =
-    y < bounds.y + radius
-      ? bounds.y + radius
-      : bounds.y + bounds.height - radius
-  const dx = x - cornerX
-  const dy = y - cornerY
-  return dx * dx + dy * dy <= radius * radius
 }
 
 function squaredDistanceToRoundedRect(

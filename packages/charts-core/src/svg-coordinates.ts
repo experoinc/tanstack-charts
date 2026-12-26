@@ -1,11 +1,12 @@
+import type { ClientPx, ScenePosition } from './coordinates-internal'
 import type { ChartScene } from './types'
 
 export function svgClientToScene(
-  element: SVGSVGElement,
+  element: Element & Partial<Pick<SVGSVGElement, 'getScreenCTM'>>,
   scene: ChartScene,
-  clientX: number,
-  clientY: number,
-) {
+  clientX: ClientPx,
+  clientY: ClientPx,
+): ScenePosition | null {
   const matrix = element.getScreenCTM?.()
   if (!matrix) {
     const bounds = element.getBoundingClientRect()
